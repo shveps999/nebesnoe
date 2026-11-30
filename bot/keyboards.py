@@ -3,32 +3,36 @@ from aiogram.types import InlineKeyboardButton
 from bot.categories import EVENT_LABEL
 
 
-def get_main_menu_inline(has_profile=False, is_going=False):
+def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0):
+    """Кнопки видны всем. Доступ проверяется в хендлерах (алерт, если нет анкеты)."""
     b = InlineKeyboardBuilder()
-    # Эти кнопки видны всем
+
     if is_going:
-        b.button(text=f"✅ Иду {EVENT_LABEL} · отменить", callback_data="rsvp_toggle")
+        b.button(text="✅ Я иду · отменить запись", callback_data="rsvp_toggle")
     else:
-        b.button(text=f"⚡️ Иду на ивент {EVENT_LABEL}", callback_data="rsvp_toggle")
-    b.button(text=f"🎉 Гости вечеринки {EVENT_LABEL}", callback_data="guest_list")
-    b.button(text="🤝 Найти коллабу", callback_data="collab_search")
-    b.button(text="🔖 Добавить анкету", callback_data="add_profile")
-    
-    # Эта кнопка только для тех, у кого уже есть анкета
+        b.button(text=f"🎟 Записаться на вечеринку {EVENT_LABEL}", callback_data="rsvp_toggle")
+
+    guests_text = f"👀 Кто уже идёт ({guests_count})" if guests_count else "👀 Кто уже идёт"
+    b.button(text=guests_text, callback_data="guest_list")
+
+    b.button(text="🤝 Найти людей для коллаба", callback_data="collab_search")
+
     if has_profile:
         b.button(text="🗝 Управление анкетой", callback_data="manage_profile")
-    
+    else:
+        b.button(text="📝 Создать анкету", callback_data="add_profile")
+
     b.adjust(1)
     return b.as_markup()
 
 
 def get_manage_profile_keyboard(is_going=False):
     b = InlineKeyboardBuilder()
-    b.button(text="📝 Редактировать", callback_data="edit_profile")
+    b.button(text="📝 Редактировать анкету", callback_data="edit_profile")
     if is_going:
-        b.button(text=f"❌ Отменить запись {EVENT_LABEL}", callback_data="rsvp_manage")
+        b.button(text="❌ Отменить запись на вечеринку", callback_data="rsvp_manage")
     else:
-        b.button(text=f"✅ Я иду {EVENT_LABEL}", callback_data="rsvp_manage")
+        b.button(text=f"🎟 Записаться на вечеринку {EVENT_LABEL}", callback_data="rsvp_manage")
     b.button(text="🗑 Удалить анкету", callback_data="delete_profile")
     b.button(text="🏠 В главное меню", callback_data="back_to_menu")
     b.adjust(1)
@@ -37,6 +41,7 @@ def get_manage_profile_keyboard(is_going=False):
 
 def get_multiselect_keyboard(mapping, selected, prefix, done_text="✅ Готово",
                              all_button=False, cancel_cb=None, cancel_text="❌ Отмена"):
+    """Категории: 2 столбца. Отмена слева, действие справа."""
     b = InlineKeyboardBuilder()
     for key, label in mapping.items():
         mark = " ✅" if key in selected else ""
@@ -44,8 +49,7 @@ def get_multiselect_keyboard(mapping, selected, prefix, done_text="✅ Гото�
     b.adjust(2)
     if all_button:
         b.row(InlineKeyboardButton(text="🌟 Показать всех", callback_data=f"{prefix}:all"))
-    
-    # Отмена слева, Готово справа
+
     row = []
     if cancel_cb:
         row.append(InlineKeyboardButton(text=cancel_text, callback_data=cancel_cb))
@@ -102,7 +106,6 @@ def get_back_to_menu_keyboard():
 
 def get_confirm_delete_keyboard():
     b = InlineKeyboardBuilder()
-    # Отмена слева, Удалить справа
     b.button(text="❌ Отмена", callback_data="manage_profile")
     b.button(text="⚠️ Да, удалить", callback_data="delete_profile_confirm")
     b.adjust(2)
