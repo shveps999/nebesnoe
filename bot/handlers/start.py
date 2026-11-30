@@ -225,12 +225,9 @@ async def _send_guest_wall(bot: Bot, user_tg_id: int, guests: list):
     total = len(guests)
     for idx, p in enumerate(guests):
         caption = _card_caption(p, idx, total, word="Гость")
-        msg = await _send_profile_message(bot, user_tg_id, p, caption, kb=None)
+        kb = get_refresh_keyboard() if idx == total - 1 else None
+        msg = await _send_profile_message(bot, user_tg_id, p, caption, kb=kb)
         sent_ids.append(msg.message_id)
-
-    tail = await bot.send_message(chat_id=user_tg_id, text=f"👥 Гостей: {total}",
-                                  parse_mode=None, reply_markup=get_refresh_keyboard())
-    sent_ids.append(tail.message_id)
 
     await save_user_list_messages(user_tg_id, sent_ids)
     await save_user_message(user_tg_id, None)
