@@ -16,7 +16,7 @@ from bot.database import (
     update_photo_file_id, set_event_going, user_has_consented, save_user_consent
 )
 from bot.config import ADMIN_ID
-from bot.categories import OCCUPATIONS, LOOKING, EVENT_LABEL, parse_keys, labels
+from bot.categories import OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN, EVENT_LABEL, parse_keys, labels
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -159,8 +159,8 @@ async def rsvp_manage_callback(callback: types.CallbackQuery):
 
 
 def _card_caption(p, idx, total, word="Анкета"):
-    occ = labels(parse_keys(p.get('occupations')), OCCUPATIONS)
-    look = labels(parse_keys(p.get('looking')), LOOKING)
+    occ = labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN)
+    look = labels(parse_keys(p.get('looking')), LOOKING_PLAIN)
     tg_line = f"\n\n🔗 Тг: {p['tg_username']}" if p.get('tg_username') else ""
     works = display_portfolio_url(p.get('portfolio_url'))
     works_line = f"\n🎨 Работы: {works}" if works else ""
