@@ -6,7 +6,6 @@ _pool = None
 
 
 async def _get_pool():
-    """Пул соединений: переиспользуем коннекты вместо создания на каждый запрос"""
     global _pool
     if _pool is None:
         _pool = await aiomysql.create_pool(minsize=1, maxsize=5, **DB_CONFIG)
@@ -29,8 +28,6 @@ async def init_consents_table():
 
 
 async def init_db():
-    """Создание таблиц. ВНИМАНИЕ: одноразовая миграция на новый формат анкет —
-    старая таблица profiles удаляется (согласия и юзеры НЕ трогаются)."""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
@@ -41,7 +38,6 @@ async def init_db():
                 await cur.execute("SHOW COLUMNS FROM profiles")
                 cols = {row[0] for row in await cur.fetchall()}
                 if "occupations" not in cols:
-                    # Старый формат (свободный текст) -> сносим, создаём новый
                     await cur.execute("DROP TABLE profiles")
                     exists = None
 
@@ -75,6 +71,11 @@ async def init_db():
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
                 )
             """)
+            # Миграция: колонка для точного удаления стены гостей
+            try:
+                await cur.execute("ALTER TABLE user_messages ADD COLUMN list_message_ids TEXT NULL AFTER last_menu_message_id")
+            except Exception:
+                pass
             await conn.commit()
 
     await init_consents_table()
@@ -101,7 +102,6 @@ async def add_profile(tg_id, name, occupations, looking, tg_username, photo_url,
 
 async def update_profile(profile_id, name, occupations, looking, tg_username, photo_url,
                          portfolio_url=None, photo_file_id=None):
-    """Обновление анкеты -> снова на модерацию. Кэш фото перезаписывается всегда."""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
@@ -125,7 +125,6 @@ async def update_photo_file_id(profile_id, file_id):
 
 
 async def update_profile_photo(profile_id, photo_url, photo_file_id=None):
-    """Админ-замена фото (/setphoto): только фото и кэш, статус не меняется."""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
@@ -137,7 +136,6 @@ async def update_profile_photo(profile_id, photo_url, photo_file_id=None):
 
 
 async def set_event_going(tg_id, going):
-    """RSVP: отметка «иду на ивент» для одобренной анкеты пользователя"""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
@@ -149,7 +147,6 @@ async def set_event_going(tg_id, going):
 
 
 async def reset_event_list():
-    """/update_list: снять отметки со всех. Анкеты остаются в базе!"""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
@@ -189,7 +186,6 @@ async def get_pending_profiles():
 
 
 async def get_all_profiles():
-    """Краткий список для /profiles"""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor(aiomysql.DictCursor) as cur:
@@ -199,7 +195,6 @@ async def get_all_profiles():
 
 
 async def get_all_profiles_full():
-    """Полный список для /export"""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor(aiomysql.DictCursor) as cur:
@@ -358,8 +353,36 @@ async def get_user_last_message(tg_id):
     return row[0] if row else None
 
 
+async def save_user_list_messages(tg_id, message_ids):
+    """ID всех сообщений стены гостей (карточки + хвост с кнопками), JSON"""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            payload = json.dumps(list(message_ids)) if message_ids else None
+            await cur.execute(
+                "INSERT INTO user_messages (tg_id, list_message_ids) VALUES (%s, %s) "
+                "ON DUPLICATE KEY UPDATE list_message_ids = %s",
+                (tg_id, payload, payload)
+            )
+            await conn.commit()
+
+
+async def get_user_list_messages(tg_id):
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT list_message_ids FROM user_messages WHERE tg_id = %s", (tg_id,))
+            row = await cur.fetchone()
+    if not row or not row[0]:
+        return []
+    try:
+        ids = json.loads(row[0])
+        return [int(m) for m in ids] if isinstance(ids, list) else []
+    except (ValueError, TypeError):
+        return []
+
+
 async def get_all_user_tg_ids():
-    """Рассылка «всем»: создатели анкет + все, кто дал согласие"""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
