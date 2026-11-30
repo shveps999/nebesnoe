@@ -32,23 +32,23 @@ def get_manage_profile_keyboard(is_going=False):
 
 
 def get_multiselect_keyboard(mapping, selected, prefix, done_text="✅ Готово",
-                             all_button=False, cancel_cb=None):
-    """Множественный выбор: ✅ справа от выбранных категорий"""
+                             all_button=False, cancel_cb=None, cancel_text="❌ Отмена"):
+    """Категории: 2 столбца. Кнопки действия — одним рядом под сеткой."""
     b = InlineKeyboardBuilder()
     for key, label in mapping.items():
         mark = " ✅" if key in selected else ""
         b.button(text=label + mark, callback_data=f"{prefix}:{key}")
-    b.adjust(1)
+    b.adjust(2)
     if all_button:
         b.row(InlineKeyboardButton(text="🌟 Показать всех", callback_data=f"{prefix}:all"))
-    b.row(InlineKeyboardButton(text=done_text, callback_data=f"{prefix}:done"))
+    row = [InlineKeyboardButton(text=done_text, callback_data=f"{prefix}:done")]
     if cancel_cb:
-        b.row(InlineKeyboardButton(text="❌ Отмена", callback_data=cancel_cb))
+        row.append(InlineKeyboardButton(text=cancel_text, callback_data=cancel_cb))
+    b.row(*row)
     return b.as_markup()
 
 
 def get_card_keyboard(ctx, profile):
-    """Карусель: ◀️ 🏠 ▶️ + кнопки связи"""
     b = InlineKeyboardBuilder()
     b.row(
         InlineKeyboardButton(text="◀️", callback_data=f"{ctx}:prev"),
@@ -64,6 +64,14 @@ def get_card_keyboard(ctx, profile):
         extra.append(InlineKeyboardButton(text="🎨 Работы", url=portfolio))
     if extra:
         b.row(*extra)
+    return b.as_markup()
+
+
+def get_refresh_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="🔄 Обновить", callback_data="refresh_list")
+    b.button(text="🏠 В меню", callback_data="back_to_menu")
+    b.adjust(2)
     return b.as_markup()
 
 
