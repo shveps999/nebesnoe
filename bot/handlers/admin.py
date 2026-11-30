@@ -26,17 +26,21 @@ from bot.config import ADMIN_ID, MODERATION_CHAT_ID
 from bot.categories import OCCUPATIONS, LOOKING, parse_keys, labels
 from bot.settings import (
     is_event_enabled, get_event_label, set_event_enabled,
-    set_event_label, normalize_event_label, MAX_LABEL_LEN
+    set_event_label, normalize_event_label, MAX_LABEL_LEN,
+    get_menu_media, set_menu_media, clear_menu_media
 )
 from bot.announce_db import save_announce_message
 from bot.user_reset import wipe_user, collect_user_summary, find_tg_id_by_username
 from bot.handlers.profile import escape_markdown
-from bot.handlers.start import send_menu_message, send_main_menu
+from bot.handlers.start import (
+    send_menu_message, send_main_menu, clear_interactive_screens
+)
 
 logger = logging.getLogger(__name__)
 router = Router()
 
 MENU_TEXT = "🏠 **Главное меню**\n\nВыберите действие:"
+ANNOUNCE_MAX = 700
 
 
 class AdminEdit(StatesGroup):
@@ -54,11 +58,16 @@ class EventDateForm(StatesGroup):
 
 class AnnounceForm(StatesGroup):
     text = State()
+    media = State()
     confirm = State()
 
 
+class MenuMediaForm(StatesGroup):
+    media = State()
+
+
 # ============================================
-# РЕЖИМ ИВЕНТА: /event_on, /event_off, /event, /set_date
+# РЕЖИМ ИВЕНТА
 # ============================================
 
 def _event_status_text() -> str:
@@ -68,15 +77,19 @@ def _event_status_text() -> str:
     else:
         mode = "🌙 Ивент ВЫКЛЮЧЕН"
         detail = "В меню только коллабы и анкеты."
+    media_id, kind = get_menu_media()
+    media_line = f"🎞 Медиа над меню: {'да (' + kind + ')' if media_id else 'нет'}"
     return (
         f"{mode}\n"
-        f"📅 Дата: **{escape_markdown(get_event_label())}**\n\n"
+        f"📅 Дата: **{escape_markdown(get_event_label())}**\n"
+        f"{media_line}\n\n"
         f"{detail}\n\n"
         f"Команды:\n"
         f"/event\\_on — включить ивент\n"
-        f"/event\\_off — выключить (между вечеринками)\n"
+        f"/event\\_off — выключить\n"
         f"/set\\_date 22.01 — сменить дату\n"
         f"/announce — анонс с кнопкой «Иду»\n"
+        f"/menu\\_gif — гифка над меню\n"
         f"/update\\_list — очистить список гостей"
     )
 
@@ -96,7 +109,7 @@ async def cmd_event_off(message: types.Message, bot: Bot):
     head = "🌙 Ивент выключен." if changed else "ℹ️ Ивент уже был выключен."
     await message.answer(
         f"{head}\n\n{_event_status_text()}\n\n"
-        f"Отметки «иду» в базе сохранены. Если хочешь обнулить гостей — /update\\_list.",
+        f"Отметки «иду» в базе сохранены. Обнулить гостей — /update\\_list.",
         parse_mode="Markdown"
     )
     await send_main_menu(message, bot, message.from_user.id)
@@ -107,14 +120,12 @@ async def cmd_event_off(message: types.Message, bot: Bot):
 async def cmd_event(message: types.Message, bot: Bot):
     parts = (message.text or "").split(maxsplit=1)
     arg = parts[1].strip().lower() if len(parts) > 1 else ""
-
     if arg in ("on", "вкл", "включить"):
         await cmd_event_on(message, bot)
         return
     if arg in ("off", "выкл", "выключить"):
         await cmd_event_off(message, bot)
         return
-
     await message.answer(_event_status_text(), parse_mode="Markdown")
     await send_main_menu(message, bot, message.from_user.id)
 
@@ -123,19 +134,16 @@ async def cmd_event(message: types.Message, bot: Bot):
 async def cmd_set_date(message: types.Message, state: FSMContext, bot: Bot):
     parts = (message.text or "").split(maxsplit=1)
     arg = parts[1].strip() if len(parts) > 1 else ""
-
     if not arg:
         msg = await message.answer(
             f"📅 Текущая дата: **{escape_markdown(get_event_label())}**\n\n"
-            f"Пришли новую дату или название (до {MAX_LABEL_LEN} символов).\n"
-            f"Например: `22.01` или `22 января`.\n\n"
-            f"Или сразу командой: /set\\_date 22.01",
+            f"Пришли новую дату (до {MAX_LABEL_LEN} символов): `22.01` или `22 января`.\n\n"
+            f"Или сразу: /set\\_date 22.01",
             parse_mode="Markdown", reply_markup=get_cancel_keyboard()
         )
         await state.update_data(last_message_id=msg.message_id)
         await state.set_state(EventDateForm.label)
         return
-
     await _apply_date(message, state, bot, arg)
 
 
@@ -148,8 +156,7 @@ async def process_event_date(message: types.Message, state: FSMContext, bot: Bot
     data = await state.get_data()
     if data.get("last_message_id"):
         try:
-            await bot.delete_message(chat_id=message.from_user.id,
-                                     message_id=data["last_message_id"])
+            await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
         except Exception:
             pass
     await _apply_date(message, state, bot, message.text)
@@ -158,45 +165,145 @@ async def process_event_date(message: types.Message, state: FSMContext, bot: Bot
 async def _apply_date(message: types.Message, state: FSMContext, bot: Bot, raw: str):
     clean = normalize_event_label(raw)
     if not clean:
-        msg = await message.answer(
-            "❌ Пустая или недопустимая дата. Пришли, например: **22.01**",
-            parse_mode="Markdown", reply_markup=get_cancel_keyboard()
-        )
+        msg = await message.answer("❌ Пустая или недопустимая дата. Например: **22.01**",
+                                   parse_mode="Markdown", reply_markup=get_cancel_keyboard())
         await state.update_data(last_message_id=msg.message_id)
         await state.set_state(EventDateForm.label)
         return
-
     old = get_event_label()
     set_event_label(clean)
     await state.clear()
-
-    extra = "" if is_event_enabled() else "\n\n🌙 Ивент сейчас выключен — дата сохранена, но кнопки появятся после /event\\_on."
+    extra = "" if is_event_enabled() else "\n\n🌙 Ивент выключен — дата сохранена, кнопки появятся после /event\\_on."
     await message.answer(
-        f"✅ Дата обновлена: **{escape_markdown(old)}** → **{escape_markdown(clean)}**\n\n"
-        f"Меню у людей обновится при следующем действии в боте.{extra}",
+        f"✅ Дата обновлена: **{escape_markdown(old)}** → **{escape_markdown(clean)}**{extra}",
         parse_mode="Markdown"
     )
     await send_main_menu(message, bot, message.from_user.id)
-    logger.info(f"Admin {message.from_user.id} set event date: {old} -> {clean}")
+    logger.info(f"Admin set event date: {old} -> {clean}")
 
 
 # ============================================
-# /announce — АНОНС С КНОПКОЙ «ИДУ»
+# ГИФКА НАД МЕНЮ: /menu_gif
 # ============================================
+
+@router.message(Command("menu_gif"), F.from_user.id == ADMIN_ID)
+async def cmd_menu_gif(message: types.Message, state: FSMContext, bot: Bot):
+    parts = (message.text or "").split(maxsplit=1)
+    arg = parts[1].strip().lower() if len(parts) > 1 else ""
+
+    if arg in ("off", "выкл", "убрать", "remove", "нет"):
+        had = clear_menu_media()
+        await message.answer(
+            "✅ Гифка над меню убрана." if had else "ℹ️ Гифки и так не было.",
+            parse_mode=None
+        )
+        await send_main_menu(message, bot, message.from_user.id)
+        return
+
+    media_id, kind = get_menu_media()
+    status = f"Сейчас: **{'задана (' + kind + ')' if media_id else 'не задана'}**"
+    msg = await message.answer(
+        f"🎞 **Медиа над меню**\n\n{status}\n\n"
+        f"Пришли **GIF** или **фото** — оно будет висеть прямо над главным меню "
+        f"у всех пользователей, при каждом вызове меню.\n\n"
+        f"⚠️ GIF отправляй именно как гифку (не файлом/документом).\n\n"
+        f"Убрать: /menu\\_gif off",
+        parse_mode="Markdown", reply_markup=get_cancel_keyboard()
+    )
+    await state.update_data(last_message_id=msg.message_id)
+    await state.set_state(MenuMediaForm.media)
+
+
+@router.message(MenuMediaForm.media, F.animation | F.photo)
+async def menu_gif_set(message: types.Message, state: FSMContext, bot: Bot):
+    if message.animation:
+        file_id, kind = message.animation.file_id, "animation"
+    else:
+        file_id, kind = message.photo[-1].file_id, "photo"
+
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
+        except Exception:
+            pass
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    set_menu_media(file_id, kind)
+    await state.clear()
+    await message.answer(
+        f"✅ Медиа над меню сохранено ({'GIF' if kind == 'animation' else 'фото'}). "
+        f"Смотри, как выглядит:",
+        parse_mode=None
+    )
+    await send_main_menu(message, bot, message.from_user.id)
+    logger.info(f"Admin set menu media: {kind}")
+
+
+@router.message(MenuMediaForm.media)
+async def menu_gif_wrong(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
+        except Exception:
+            pass
+    msg = await message.answer(
+        "❌ Нужен **GIF** или **фото** (не файл и не текст).\n\n"
+        "Пришли медиа или убери его: /menu\\_gif off",
+        parse_mode="Markdown", reply_markup=get_cancel_keyboard()
+    )
+    await state.update_data(last_message_id=msg.message_id)
+
+
+# ============================================
+# АНОНС: /announce (текст + медиа)
+# ============================================
+
+async def _deliver_announce(bot: Bot, chat_id: int, text: str,
+                            media_id, kind, kb):
+    """Отправить анонс: с медиа (caption) или текстом. Markdown с фоллбэком."""
+    if media_id:
+        sender = bot.send_photo if kind == "photo" else bot.send_animation
+        key = "photo" if kind == "photo" else "animation"
+        try:
+            return await sender(chat_id=chat_id, caption=text, parse_mode="Markdown",
+                                reply_markup=kb, **{key: media_id})
+        except TelegramBadRequest:
+            return await sender(chat_id=chat_id, caption=text, parse_mode=None,
+                                reply_markup=kb, **{key: media_id})
+    try:
+        return await bot.send_message(chat_id=chat_id, text=text, parse_mode="Markdown",
+                                      reply_markup=kb, disable_web_page_preview=True)
+    except TelegramBadRequest:
+        return await bot.send_message(chat_id=chat_id, text=text, parse_mode=None,
+                                      reply_markup=kb, disable_web_page_preview=True)
+
 
 @router.message(Command("announce"), F.from_user.id == ADMIN_ID)
 async def cmd_announce(message: types.Message, state: FSMContext, bot: Bot):
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) > 1 and parts[1].strip():
-        await _announce_preview(message, state, bot, parts[1].strip())
+        text = parts[1].strip()
+        if len(text) > ANNOUNCE_MAX:
+            await message.answer(f"❌ Длиннее {ANNOUNCE_MAX} символов — сократи.", parse_mode=None)
+            return
+        await state.update_data(announce_text=text, announce_media=None, announce_kind=None)
+        await _ask_announce_media(message, state)
         return
 
     msg = await message.answer(
         "📣 **Анонс вечеринки**\n\n"
-        "Пришли короткий текст — он уйдёт всем пользователям с кнопками "
-        "«🏠 Меню» и «⚡️ Иду».\n\n"
+        "Шаг 1/3. Пришли короткий текст анонса.\n\n"
         f"Дата сейчас: **{escape_markdown(get_event_label())}** (меняется /set\\_date)\n\n"
-        "Можно и сразу: `/announce Вечеринка 22.01, сбор в 19:00`",
+        f"Можно сразу: `/announce Вечеринка 22.01, сбор в 19:00`",
         parse_mode="Markdown", reply_markup=get_cancel_keyboard()
     )
     await state.update_data(last_message_id=msg.message_id)
@@ -215,41 +322,131 @@ async def announce_text(message: types.Message, state: FSMContext, bot: Bot):
             await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
         except Exception:
             pass
+
     text = (message.text or "").strip()
     if text == "/cancel":
         await state.clear()
         await send_menu_message(bot, message.from_user.id, "❌ Анонс отменён.", parse_mode=None)
         return
-    await _announce_preview(message, state, bot, text)
-
-
-async def _announce_preview(message: types.Message, state: FSMContext, bot: Bot, text: str):
     if not text:
-        await message.answer("❌ Пустой текст. Пришли сообщение ещё раз.", parse_mode=None)
+        await _ask_announce_text_again(message, state, "❌ Пустой текст.")
         return
-    if len(text) > 700:
-        await message.answer(
-            "❌ Слишком длинно для анонса (больше 700 символов). Сократи — это же тизер.",
-            parse_mode=None, reply_markup=get_cancel_keyboard()
-        )
-        await state.set_state(AnnounceForm.text)
+    if len(text) > ANNOUNCE_MAX:
+        await _ask_announce_text_again(message, state,
+                                       f"❌ Слишком длинно (больше {ANNOUNCE_MAX} символов). Это тизер, сократи.")
         return
 
-    await state.update_data(announce_text=text)
-    count = len(await get_all_user_tg_ids())
-    warn = "" if is_event_enabled() else "\n\n⚠️ Ивент выключен: кнопка «Иду» будет отвечать, что записи нет. Включи /event\\_on."
+    await state.update_data(announce_text=text, announce_media=None, announce_kind=None)
+    await _ask_announce_media(message, state)
 
-    await message.answer(
-        f"📣 **Предпросмотр анонса**\n\n"
-        f"— — —\n{escape_markdown(text)}\n— — —\n\n"
-        f"Кнопки: 🏠 Меню · ⚡️ Иду\n"
-        f"Получателей: **{count}**{warn}",
-        parse_mode="Markdown", reply_markup=get_announce_confirm_keyboard(count)
+
+async def _ask_announce_text_again(message: types.Message, state: FSMContext, note: str):
+    msg = await message.answer(f"{note}\n\nПришли текст анонса ещё раз:",
+                               parse_mode=None, reply_markup=get_cancel_keyboard())
+    await state.update_data(last_message_id=msg.message_id)
+    await state.set_state(AnnounceForm.text)
+
+
+async def _ask_announce_media(message: types.Message, state: FSMContext):
+    msg = await message.answer(
+        "🖼 **Шаг 2/3. Картинка или GIF к анонсу**\n\n"
+        "Пришли медиа — оно уйдёт вместе с текстом.\n"
+        "Или **/skip**, чтобы отправить только текст.\n\n"
+        "⚠️ GIF отправляй как гифку, не файлом.",
+        parse_mode="Markdown", reply_markup=get_cancel_keyboard()
     )
+    await state.update_data(last_message_id=msg.message_id)
+    await state.set_state(AnnounceForm.media)
+
+
+@router.message(AnnounceForm.media, F.animation | F.photo)
+async def announce_media_ok(message: types.Message, state: FSMContext, bot: Bot):
+    if message.animation:
+        media_id, kind = message.animation.file_id, "animation"
+    else:
+        media_id, kind = message.photo[-1].file_id, "photo"
+
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
+        except Exception:
+            pass
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    await state.update_data(announce_media=media_id, announce_kind=kind)
+    await _announce_preview(message, state, bot)
+
+
+@router.message(AnnounceForm.media, Command("skip"))
+async def announce_media_skip(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
+        except Exception:
+            pass
+    await state.update_data(announce_media=None, announce_kind=None)
+    await _announce_preview(message, state, bot)
+
+
+@router.message(AnnounceForm.media)
+async def announce_media_wrong(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
+        except Exception:
+            pass
+    msg = await message.answer(
+        "❌ Нужен **GIF** или **фото**.\n\nПришли медиа или нажми /skip:",
+        parse_mode="Markdown", reply_markup=get_cancel_keyboard()
+    )
+    await state.update_data(last_message_id=msg.message_id)
+
+
+async def _announce_preview(message: types.Message, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    text = data.get("announce_text")
+    if not text:
+        await state.clear()
+        await send_menu_message(bot, message.from_user.id, "❌ Текст потерян, начни заново.", parse_mode=None)
+        return
+
+    media_id = data.get("announce_media")
+    kind = data.get("announce_kind")
+    count = len(await get_all_user_tg_ids())
+    await state.update_data(announce_count=count)
+
+    warn = "" if is_event_enabled() else "\n\n⚠️ Ивент выключен: «Иду» будет отвечать, что записи нет. Включи /event\\_on."
+    head = f"📣 Шаг 3/3. Так увидят люди ({'с медиа' if media_id else 'только текст'}):"
+    await _deliver_announce(bot, message.from_user.id, f"{head}\n\n{text}",
+                            media_id, kind, None)
+
+    note = (
+        f"👥 Получателей: **{count}**\n"
+        f"🧹 У каждого будут удалены: меню, гифка, список гостей и прошлые анонсы.\n"
+        f"Кнопки: 🏠 Меню · ⚡️ Иду{warn}"
+    )
+    msg = await message.answer(note, parse_mode="Markdown",
+                               reply_markup=get_announce_confirm_keyboard(count))
+    await state.update_data(last_message_id=msg.message_id)
     await state.set_state(AnnounceForm.confirm)
 
 
-@router.callback_query(F.data == "announce_cancel", StateFilter(AnnounceForm.text, AnnounceForm.confirm))
+@router.callback_query(F.data == "announce_cancel",
+                       StateFilter(AnnounceForm.text, AnnounceForm.media, AnnounceForm.confirm))
 async def announce_cancel(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     await state.clear()
     try:
@@ -268,6 +465,8 @@ async def announce_send(callback: types.CallbackQuery, state: FSMContext, bot: B
 
     data = await state.get_data()
     text = data.get("announce_text")
+    media_id = data.get("announce_media")
+    kind = data.get("announce_kind")
     if not text:
         await callback.message.edit_text("❌ Текст анонса потерян, начни заново.", parse_mode=None)
         await state.clear()
@@ -280,18 +479,18 @@ async def announce_send(callback: types.CallbackQuery, state: FSMContext, bot: B
         await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
         return
 
-    await callback.message.edit_text("⏳ Отправляю анонс...", parse_mode=None)
+    await callback.message.edit_text("⏳ Чищу экраны и отправляю анонс...", parse_mode=None)
     await callback.answer()
 
-    sent = failed = blocked = 0
+    sent = failed = blocked = cleaned = 0
     for uid in user_ids:
         try:
-            try:
-                msg = await bot.send_message(chat_id=uid, text=text, parse_mode="Markdown",
-                                             reply_markup=get_announce_keyboard())
-            except TelegramBadRequest:
-                msg = await bot.send_message(chat_id=uid, text=text, parse_mode=None,
-                                             reply_markup=get_announce_keyboard())
+            await clear_interactive_screens(bot, uid)
+            cleaned += 1
+        except Exception as e:
+            logger.warning(f"Announce cleanup failed for {uid}: {e}")
+        try:
+            msg = await _deliver_announce(bot, uid, text, media_id, kind, get_announce_keyboard())
             await save_announce_message(uid, msg.message_id)
             sent += 1
         except Exception as e:
@@ -301,20 +500,23 @@ async def announce_send(callback: types.CallbackQuery, state: FSMContext, bot: B
             else:
                 failed += 1
             logger.warning(f"Announce failed for {uid}: {e}")
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.07)
 
     await callback.message.edit_text(
         f"✅ **Анонс отправлен!**\n\n"
         f"📊 Получателей: **{len(user_ids)}**\n"
         f"• ✅ Доставлено: **{sent}**\n"
+        f"• 🧹 Экранов очищено: **{cleaned}**\n"
         f"• ❌ Ошибок: **{failed}**\n"
         f"• 🚫 Заблокировали бота: **{blocked}**\n\n"
-        f"Дата в анонсе: {escape_markdown(get_event_label())}",
+        f"Медиа: {'да (' + str(kind) + ')' if media_id else 'нет'} · "
+        f"Дата: {escape_markdown(get_event_label())}",
         parse_mode="Markdown"
     )
     await state.clear()
     await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
-    logger.info(f"Announce by admin: sent={sent}, failed={failed}, blocked={blocked}")
+    logger.info(f"Announce: sent={sent}, cleaned={cleaned}, failed={failed}, blocked={blocked}, "
+                f"media={'yes' if media_id else 'no'}")
 
 
 # ============================================
@@ -328,10 +530,10 @@ async def cmd_wipe(message: types.Message, bot: Bot):
         await message.answer(
             "🧨 **Полное удаление пользователя**\n\n"
             "Формат: `/wipe 123456789` или `/wipe @username`\n\n"
-            "Удалит: анкеты (и на модерации тоже), фото из S3, согласие на обработку, "
-            "служебные записи и сообщения бота в его чате.\n"
-            "Следующий /start у него начнётся с политики и кнопки «Согласен».\n\n"
-            "ID смотри в /profiles или /export. Себя стереть нельзя.",
+            "Удалит: анкеты (и на модерации), фото из S3, согласие, служебные записи "
+            "и сообщения бота в его чате.\n"
+            "Следующий /start начнётся с политики. Себя стереть нельзя.\n\n"
+            "ID смотри в /profiles или /export.",
             parse_mode="Markdown"
         )
         return
@@ -342,16 +544,13 @@ async def cmd_wipe(message: types.Message, bot: Bot):
     else:
         target_id = await find_tg_id_by_username(arg)
         if not target_id:
-            await message.answer(
-                f"❌ Не нашёл анкету с ником {arg}. Пришли числовой tg\\_id (см. /export).",
-                parse_mode="Markdown"
-            )
+            await message.answer(f"❌ Не нашёл анкету с ником {arg}. Пришли числовой tg\\_id.",
+                                 parse_mode="Markdown")
             return
 
     if target_id == ADMIN_ID:
         await message.answer(
-            "🚫 Себя (админа) стереть нельзя — потеряешь анкету и согласие без отката.\n\n"
-            "Тестируй /wipe на втором аккаунте.",
+            "🚫 Себя (админа) стереть нельзя.\n\nТестируй /wipe на втором аккаунте.",
             parse_mode=None
         )
         return
@@ -366,10 +565,10 @@ async def cmd_wipe(message: types.Message, bot: Bot):
         lines.append("• Анкет нет")
     photos = sum(1 for p in info["profiles"] if p.get("photo_url"))
     lines.append(f"• Фото в S3: {photos}")
-    lines.append(f"• Согласие на обработку: {'есть' if info['consented'] else 'нет'}")
-    lines.append(f"• Служебных сообщений в учёте: {info['tracked']}")
+    lines.append(f"• Согласие: {'есть' if info['consented'] else 'нет'}")
+    lines.append(f"• Служебных сообщений: {info['tracked']}")
     lines.append("")
-    lines.append("После подтверждения человек станет «новым»: снова политика → «Согласен» → анкета.")
+    lines.append("После подтверждения человек станет «новым»: политика → «Согласен» → анкета.")
 
     await message.answer("\n".join(lines), parse_mode="Markdown",
                          reply_markup=get_wipe_confirm_keyboard(target_id))
@@ -396,7 +595,7 @@ async def wipe_confirm(callback: types.CallbackQuery, state: FSMContext, bot: Bo
         f"• Анкет удалено: **{stats['profiles']}**",
         f"• Фото из S3: **{stats['photos']}**",
         f"• Согласие удалено: **{'да' if stats['consent'] else 'не было'}**",
-        f"• Сообщений в чате удалено: **{stats['messages']}**",
+        f"• Сообщений удалено: **{stats['messages']}**",
         f"• Форма сброшена: **{'да' if stats['fsm'] else 'нет'}**",
     ]
     if stats["left"]:
@@ -455,7 +654,7 @@ async def admin_approve(callback: types.CallbackQuery, bot: Bot):
     except Exception as e:
         logger.error(f"Не удалось удалить сообщение модерации: {e}")
     await callback.answer("Анкета опубликована!")
-    logger.info(f"Profile {profile_id} approved by admin {callback.from_user.id}")
+    logger.info(f"Profile {profile_id} approved")
 
 
 @router.callback_query(F.data.startswith("admin_edit_"))
@@ -506,7 +705,7 @@ async def admin_send_comment(message: types.Message, state: FSMContext, bot: Bot
             f"Пожалуйста, заполни анкету заново через меню."
         )
     except Exception as e:
-        logger.warning(f"Не удалось отправить комментарий пользователю {profile['tg_id']}: {e}")
+        logger.warning(f"Не удалось отправить комментарий {profile['tg_id']}: {e}")
     moderation_message_id = data.get('moderation_message_id')
     moderation_chat_id = data.get('moderation_chat_id', MODERATION_CHAT_ID)
     if moderation_message_id:
@@ -516,21 +715,19 @@ async def admin_send_comment(message: types.Message, state: FSMContext, bot: Bot
             logger.error(f"Не удалось удалить сообщение модерации: {e}")
     await state.clear()
     await send_menu_message(bot, message.from_user.id, "✅ **Сообщение отправлено пользователю!**")
-    logger.info(f"Comment sent to user {profile['tg_id']} for profile {profile_id}")
 
 
 # ============================================
-# /update_list — ОЧИСТКА СПИСКА ГОСТЕЙ
+# /update_list
 # ============================================
 
 @router.message(Command("update_list"), F.from_user.id == ADMIN_ID)
 async def cmd_update_list(message: types.Message):
     await message.answer(
         f"⚠️ **Новый ивент?**\n\n"
-        f"Это снимет отметку «иду» со **всех** гостей вечеринки {escape_markdown(get_event_label())}.\n\n"
-        f"✅ Сами анкеты останутся в базе и в поиске коллаб — "
-        f"людям нужно будет просто заново нажать 🎟 на новый ивент.\n\n"
-        f"Дату теперь меняй командой /set\\_date — в .env лезть не нужно.",
+        f"Снимет отметку «иду» со **всех** гостей вечеринки {escape_markdown(get_event_label())}.\n\n"
+        f"✅ Анкеты останутся в базе и в поиске коллаб.\n\n"
+        f"Дату меняй командой /set\\_date.",
         parse_mode="Markdown", reply_markup=get_update_list_confirm_keyboard()
     )
 
@@ -542,13 +739,12 @@ async def update_list_confirm(callback: types.CallbackQuery, bot: Bot):
         return
     count = await reset_event_list()
     await callback.message.edit_text(
-        f"✅ Список гостей очищен: снято отметок — **{count}**.\n\n"
-        f"Анкеты в постоянной базе не тронуты.",
+        f"✅ Список гостей очищен: снято отметок — **{count}**.\n\nАнкеты не тронуты.",
         parse_mode="Markdown"
     )
     await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
     await callback.answer()
-    logger.info(f"Admin {callback.from_user.id} reset event list ({count})")
+    logger.info(f"Admin reset event list ({count})")
 
 
 @router.callback_query(F.data == "update_list_cancel")
@@ -562,7 +758,7 @@ async def update_list_cancel(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# /export — CSV
+# /export
 # ============================================
 
 @router.message(Command("export"), F.from_user.id == ADMIN_ID)
@@ -596,12 +792,13 @@ async def cmd_export(message: types.Message, bot: Bot):
         chat_id=message.from_user.id,
         document=BufferedInputFile(data, filename="nebesnoe_users.csv"),
         caption=(
-            f"📊 Выгрузка: {len(profiles)} анкет + {len(consented) - len(profile_tg_ids & set(consent_map))} юзеров без анкет.\n\n"
-            f"Открыть в Google Таблице: создай пустую таблицу → Файл → Импорт → Загрузить этот файл."
+            f"📊 Выгрузка: {len(profiles)} анкет + "
+            f"{len(consented) - len(profile_tg_ids & set(consent_map))} юзеров без анкет.\n\n"
+            f"Google Таблица: Файл → Импорт → Загрузить этот файл."
         ),
         parse_mode=None
     )
-    logger.info(f"Admin {message.from_user.id} exported CSV ({len(profiles)} profiles)")
+    logger.info(f"Admin exported CSV ({len(profiles)} profiles)")
 
 
 # ============================================
@@ -612,10 +809,9 @@ async def cmd_export(message: types.Message, bot: Bot):
 async def cmd_clear_all(message: types.Message):
     await message.answer(
         "⚠️ **ВНИМАНИЕ!**\n\n"
-        "Это удалит **ВСЕ опубликованные анкеты** из постоянной базы и фото из S3.\n"
-        "Для смены ивента используй /update_list — он только чистит список гостей!\n"
-        "Одного человека точечно: /wipe <tg_id>\n\n"
-        "Это действие **НЕЛЬЗЯ ОТМЕНИТЬ**. Подтвердите:",
+        "Удалит **ВСЕ опубликованные анкеты** и фото из S3.\n"
+        "Для смены ивента — /update_list, точечно — /wipe <tg_id>.\n\n"
+        "Действие **НЕЛЬЗЯ ОТМЕНИТЬ**. Подтвердите:",
         parse_mode="Markdown", reply_markup=get_clear_all_confirm_keyboard()
     )
 
@@ -659,16 +855,16 @@ async def clear_all_cancel(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# /broadcast — РАССЫЛКА
+# /broadcast
 # ============================================
 
 @router.message(Command("broadcast"), F.from_user.id == ADMIN_ID)
 async def cmd_broadcast(message: types.Message, state: FSMContext):
     await message.answer(
         "📢 **Рассылка уведомлений**\n\n"
-        "Введите текст сообщения (поддерживается **Markdown**).\n\n"
+        "Введите текст сообщения (**Markdown**).\n\n"
         "❌ /cancel для отмены\n"
-        "Для анонса с кнопкой «Иду» используй /announce",
+        "Анонс с кнопкой «Иду» и картинкой — /announce",
         parse_mode="Markdown", reply_markup=get_broadcast_cancel_keyboard()
     )
     await state.set_state(BroadcastForm.message)
@@ -779,7 +975,7 @@ async def _send_broadcast(callback: types.CallbackQuery, state: FSMContext, bot:
         await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
         return
 
-    await callback.message.edit_text("⏳ **Отправка...**\n\nПожалуйста, подождите.", parse_mode="Markdown")
+    await callback.message.edit_text("⏳ **Отправка...**", parse_mode="Markdown")
     await callback.answer()
 
     sent = failed = blocked = 0
@@ -787,7 +983,6 @@ async def _send_broadcast(callback: types.CallbackQuery, state: FSMContext, bot:
         try:
             await bot.send_message(chat_id=user_id, text=text, parse_mode="Markdown")
             sent += 1
-            await asyncio.sleep(0.05)
         except Exception as e:
             error_str = str(e).lower()
             if "forbidden" in error_str or "blocked" in error_str:
@@ -795,15 +990,16 @@ async def _send_broadcast(callback: types.CallbackQuery, state: FSMContext, bot:
             else:
                 failed += 1
             logger.warning(f"Failed to send to {user_id}: {e}")
+        await asyncio.sleep(0.05)
 
-    report = (
+    await callback.message.edit_text(
         f"✅ **Рассылка завершена!**\n\n"
         f"📊 Получателей: **{len(user_ids)}** ({target})\n"
         f"• ✅ Доставлено: **{sent}**\n"
         f"• ❌ Ошибок: **{failed}**\n"
-        f"• 🚫 Заблокировали бота: **{blocked}**"
+        f"• 🚫 Заблокировали бота: **{blocked}**",
+        parse_mode="Markdown"
     )
-    await callback.message.edit_text(report, parse_mode="Markdown")
     await state.clear()
     await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
-    logger.info(f"Broadcast by admin: sent={sent}, failed={failed}, blocked={blocked}, target={target}")
+    logger.info(f"Broadcast: sent={sent}, failed={failed}, blocked={blocked}, target={target}")
