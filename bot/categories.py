@@ -1,45 +1,55 @@
 # Категории для выбора (с эмодзи - для кнопок)
 OCCUPATIONS = {
     "musician": "🎵 Музыкант",
-    "artist": "🎨 Художник",
-    "photographer": "📸 Фотограф",
-    "designer": "✏️ Дизайнер",
-    "writer": "✍️ Писатель",
-    "actor": "🎭 Актёр",
-    "dancer": "💃 Танцор",
     "producer": "🎬 Продюсер",
-    "other": "🌟 Другое"
+    "artist": "🎨 Художник",
+    "designer": "✏️ Дизайнер",
+    "actor": "🎭 Актёр",
+    "director": "🎥 Режиссёр",
+    "photographer": "📸 Фотограф",
+    "videographer": "📹 Видеограф",
+    "event_organizer": "🎪 Event-организатор",
+    "content_maker": "📱 Контент-мейкер",
+    "tech_specialist": "🎛 Тех. спец. (Свет/звук/IT)",
+    "creative_person": "✨ Творческая личность"
 }
 
 LOOKING = {
-    "collaboration": "🤝 Коллаборацию",
-    "projects": "📋 Проекты",
-    "networking": "🌐 Нетворкинг",
-    "mentorship": "🎓 Менторство",
-    "friends": "👥 Друзей",
-    "other": "✨ Другое"
+    "collaboration": "🤝 Коллаборация",
+    "music_creation": "🎶 Создание музыки",
+    "visual_creation": "🖼 Создание визуала",
+    "venue": "🏛 Площадку",
+    "organizer": "👔 Организатора",
+    "tech_help": "🔧 Тех. помощь",
+    "networking": "💬 Общение",
+    "project_creation": "🚀 Создание проекта"
 }
 
 # Категории БЕЗ эмодзи (для отображения в тексте)
 OCCUPATIONS_PLAIN = {
     "musician": "Музыкант",
-    "artist": "Художник",
-    "photographer": "Фотограф",
-    "designer": "Дизайнер",
-    "writer": "Писатель",
-    "actor": "Актёр",
-    "dancer": "Танцор",
     "producer": "Продюсер",
-    "other": "Другое"
+    "artist": "Художник",
+    "designer": "Дизайнер",
+    "actor": "Актёр",
+    "director": "Режиссёр",
+    "photographer": "Фотограф",
+    "videographer": "Видеограф",
+    "event_organizer": "Event-организатор",
+    "content_maker": "Контент-мейкер",
+    "tech_specialist": "Тех. спец. (Свет/звук/IT)",
+    "creative_person": "Творческая личность"
 }
 
 LOOKING_PLAIN = {
-    "collaboration": "Коллаборацию",
-    "projects": "Проекты",
-    "networking": "Нетворкинг",
-    "mentorship": "Менторство",
-    "friends": "Друзей",
-    "other": "Другое"
+    "collaboration": "Коллаборация",
+    "music_creation": "Создание музыки",
+    "visual_creation": "Создание визуала",
+    "venue": "Площадку",
+    "organizer": "Организатора",
+    "tech_help": "Тех. помощь",
+    "networking": "Общение",
+    "project_creation": "Создание проекта"
 }
 
 EVENT_LABEL = "1 декабря"
