@@ -12,7 +12,8 @@ from bot.keyboards import (
     get_main_menu_inline, get_clear_all_confirm_keyboard,
     get_broadcast_cancel_keyboard, get_broadcast_audience_keyboard,
     get_multiselect_keyboard, get_update_list_confirm_keyboard,
-    get_cancel_keyboard
+    get_cancel_keyboard, get_announce_keyboard, get_announce_confirm_keyboard,
+    get_wipe_confirm_keyboard
 )
 from bot.database import (
     get_pending_profiles, get_approved_profiles, update_profile_status, get_profile_by_id,
@@ -27,6 +28,8 @@ from bot.settings import (
     is_event_enabled, get_event_label, set_event_enabled,
     set_event_label, normalize_event_label, MAX_LABEL_LEN
 )
+from bot.announce_db import save_announce_message
+from bot.user_reset import wipe_user, collect_user_summary, find_tg_id_by_username
 from bot.handlers.profile import escape_markdown
 from bot.handlers.start import send_menu_message, send_main_menu
 
@@ -49,6 +52,11 @@ class EventDateForm(StatesGroup):
     label = State()
 
 
+class AnnounceForm(StatesGroup):
+    text = State()
+    confirm = State()
+
+
 # ============================================
 # РЕЖИМ ИВЕНТА: /event_on, /event_off, /event, /set_date
 # ============================================
@@ -68,6 +76,7 @@ def _event_status_text() -> str:
         f"/event\\_on — включить ивент\n"
         f"/event\\_off — выключить (между вечеринками)\n"
         f"/set\\_date 22.01 — сменить дату\n"
+        f"/announce — анонс с кнопкой «Иду»\n"
         f"/update\\_list — очистить список гостей"
     )
 
@@ -76,10 +85,7 @@ def _event_status_text() -> str:
 async def cmd_event_on(message: types.Message, bot: Bot):
     changed = set_event_enabled(True)
     head = "✅ Ивент включён." if changed else "ℹ️ Ивент уже был включён."
-    await message.answer(
-        f"{head}\n\n{_event_status_text()}",
-        parse_mode="Markdown"
-    )
+    await message.answer(f"{head}\n\n{_event_status_text()}", parse_mode="Markdown")
     await send_main_menu(message, bot, message.from_user.id)
     logger.info(f"Admin {message.from_user.id} -> event_on")
 
@@ -99,7 +105,6 @@ async def cmd_event_off(message: types.Message, bot: Bot):
 
 @router.message(Command("event"), F.from_user.id == ADMIN_ID)
 async def cmd_event(message: types.Message, bot: Bot):
-    """/event on | off | (без аргумента — статус)"""
     parts = (message.text or "").split(maxsplit=1)
     arg = parts[1].strip().lower() if len(parts) > 1 else ""
 
@@ -173,6 +178,229 @@ async def _apply_date(message: types.Message, state: FSMContext, bot: Bot, raw: 
     )
     await send_main_menu(message, bot, message.from_user.id)
     logger.info(f"Admin {message.from_user.id} set event date: {old} -> {clean}")
+
+
+# ============================================
+# /announce — АНОНС С КНОПКОЙ «ИДУ»
+# ============================================
+
+@router.message(Command("announce"), F.from_user.id == ADMIN_ID)
+async def cmd_announce(message: types.Message, state: FSMContext, bot: Bot):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) > 1 and parts[1].strip():
+        await _announce_preview(message, state, bot, parts[1].strip())
+        return
+
+    msg = await message.answer(
+        "📣 **Анонс вечеринки**\n\n"
+        "Пришли короткий текст — он уйдёт всем пользователям с кнопками "
+        "«🏠 Меню» и «⚡️ Иду».\n\n"
+        f"Дата сейчас: **{escape_markdown(get_event_label())}** (меняется /set\\_date)\n\n"
+        "Можно и сразу: `/announce Вечеринка 22.01, сбор в 19:00`",
+        parse_mode="Markdown", reply_markup=get_cancel_keyboard()
+    )
+    await state.update_data(last_message_id=msg.message_id)
+    await state.set_state(AnnounceForm.text)
+
+
+@router.message(AnnounceForm.text, F.text)
+async def announce_text(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=message.from_user.id, message_id=data["last_message_id"])
+        except Exception:
+            pass
+    text = (message.text or "").strip()
+    if text == "/cancel":
+        await state.clear()
+        await send_menu_message(bot, message.from_user.id, "❌ Анонс отменён.", parse_mode=None)
+        return
+    await _announce_preview(message, state, bot, text)
+
+
+async def _announce_preview(message: types.Message, state: FSMContext, bot: Bot, text: str):
+    if not text:
+        await message.answer("❌ Пустой текст. Пришли сообщение ещё раз.", parse_mode=None)
+        return
+    if len(text) > 700:
+        await message.answer(
+            "❌ Слишком длинно для анонса (больше 700 символов). Сократи — это же тизер.",
+            parse_mode=None, reply_markup=get_cancel_keyboard()
+        )
+        await state.set_state(AnnounceForm.text)
+        return
+
+    await state.update_data(announce_text=text)
+    count = len(await get_all_user_tg_ids())
+    warn = "" if is_event_enabled() else "\n\n⚠️ Ивент выключен: кнопка «Иду» будет отвечать, что записи нет. Включи /event\\_on."
+
+    await message.answer(
+        f"📣 **Предпросмотр анонса**\n\n"
+        f"— — —\n{escape_markdown(text)}\n— — —\n\n"
+        f"Кнопки: 🏠 Меню · ⚡️ Иду\n"
+        f"Получателей: **{count}**{warn}",
+        parse_mode="Markdown", reply_markup=get_announce_confirm_keyboard(count)
+    )
+    await state.set_state(AnnounceForm.confirm)
+
+
+@router.callback_query(F.data == "announce_cancel", StateFilter(AnnounceForm.text, AnnounceForm.confirm))
+async def announce_cancel(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
+    await state.clear()
+    try:
+        await callback.message.edit_text("❌ **Анонс отменён.**", parse_mode="Markdown")
+    except TelegramBadRequest:
+        pass
+    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "announce_send", AnnounceForm.confirm)
+async def announce_send(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("❌ Доступ запрещен", show_alert=True)
+        return
+
+    data = await state.get_data()
+    text = data.get("announce_text")
+    if not text:
+        await callback.message.edit_text("❌ Текст анонса потерян, начни заново.", parse_mode=None)
+        await state.clear()
+        return
+
+    user_ids = await get_all_user_tg_ids()
+    if not user_ids:
+        await callback.message.edit_text("❌ Нет получателей.", parse_mode=None)
+        await state.clear()
+        await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+        return
+
+    await callback.message.edit_text("⏳ Отправляю анонс...", parse_mode=None)
+    await callback.answer()
+
+    sent = failed = blocked = 0
+    for uid in user_ids:
+        try:
+            try:
+                msg = await bot.send_message(chat_id=uid, text=text, parse_mode="Markdown",
+                                             reply_markup=get_announce_keyboard())
+            except TelegramBadRequest:
+                msg = await bot.send_message(chat_id=uid, text=text, parse_mode=None,
+                                             reply_markup=get_announce_keyboard())
+            await save_announce_message(uid, msg.message_id)
+            sent += 1
+        except Exception as e:
+            error_str = str(e).lower()
+            if "forbidden" in error_str or "blocked" in error_str:
+                blocked += 1
+            else:
+                failed += 1
+            logger.warning(f"Announce failed for {uid}: {e}")
+        await asyncio.sleep(0.05)
+
+    await callback.message.edit_text(
+        f"✅ **Анонс отправлен!**\n\n"
+        f"📊 Получателей: **{len(user_ids)}**\n"
+        f"• ✅ Доставлено: **{sent}**\n"
+        f"• ❌ Ошибок: **{failed}**\n"
+        f"• 🚫 Заблокировали бота: **{blocked}**\n\n"
+        f"Дата в анонсе: {escape_markdown(get_event_label())}",
+        parse_mode="Markdown"
+    )
+    await state.clear()
+    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    logger.info(f"Announce by admin: sent={sent}, failed={failed}, blocked={blocked}")
+
+
+# ============================================
+# /wipe — ПОЛНОЕ УДАЛЕНИЕ ПОЛЬЗОВАТЕЛЯ
+# ============================================
+
+@router.message(Command("wipe", "forget"), F.from_user.id == ADMIN_ID)
+async def cmd_wipe(message: types.Message, bot: Bot):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        await message.answer(
+            "🧨 **Полное удаление пользователя**\n\n"
+            "Формат: `/wipe 123456789` или `/wipe @username`\n\n"
+            "Удалит: анкеты (и на модерации тоже), фото из S3, согласие на обработку, "
+            "служебные записи и сообщения бота в его чате.\n"
+            "Следующий /start у него начнётся с политики и кнопки «Согласен».\n\n"
+            "ID смотри в /profiles или /export.",
+            parse_mode="Markdown"
+        )
+        return
+
+    arg = parts[1].strip()
+    if arg.lstrip("-").isdigit():
+        target_id = int(arg)
+    else:
+        target_id = await find_tg_id_by_username(arg)
+        if not target_id:
+            await message.answer(
+                f"❌ Не нашёл анкету с ником {arg}. Пришли числовой tg\\_id (см. /export).",
+                parse_mode="Markdown"
+            )
+            return
+
+    info = await collect_user_summary(target_id)
+    lines = [f"🧨 **Полное удаление:** `{target_id}`", ""]
+    if info["profiles"]:
+        for p in info["profiles"]:
+            st = "опубликована" if p["status"] == "approved" else "на модерации"
+            lines.append(f"• Анкета #{p['id']} — {escape_markdown(str(p['name']))} ({st})")
+    else:
+        lines.append("• Анкет нет")
+    photos = sum(1 for p in info["profiles"] if p.get("photo_url"))
+    lines.append(f"• Фото в S3: {photos}")
+    lines.append(f"• Согласие на обработку: {'есть' if info['consented'] else 'нет'}")
+    lines.append(f"• Служебных сообщений в учёте: {info['tracked']}")
+    lines.append("")
+    lines.append("После подтверждения человек станет «новым»: снова политика → «Согласен» → анкета.")
+    if target_id == ADMIN_ID:
+        lines.append("\n⚠️ Это **твой** аккаунт — сотрёшь и себя тоже.")
+
+    await message.answer("\n".join(lines), parse_mode="Markdown",
+                         reply_markup=get_wipe_confirm_keyboard(target_id))
+
+
+@router.callback_query(F.data.startswith("wipe_confirm:"))
+async def wipe_confirm(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("❌ Доступ запрещен", show_alert=True)
+        return
+    target_id = int(callback.data.split(":", 1)[1])
+    await callback.message.edit_text(f"⏳ стираю пользователя `{target_id}`...", parse_mode="Markdown")
+    await callback.answer()
+
+    stats = await wipe_user(bot, target_id, fsm_storage=state.storage)
+
+    await callback.message.edit_text(
+        f"✅ **Пользователь `{target_id}` стёрт**\n\n"
+        f"• Анкет удалено: **{stats['profiles']}**\n"
+        f"• Фото из S3: **{stats['photos']}**\n"
+        f"• Согласие удалено: **{'да' if stats['consent'] else 'не было'}**\n"
+        f"• Сообщений в чате удалено: **{stats['messages']}**\n"
+        f"• Форма сброшена: **{'да' if stats['fsm'] else 'нет'}**\n\n"
+        f"При следующем /start он увидит политику и кнопку «Согласен».",
+        parse_mode="Markdown"
+    )
+    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+
+
+@router.callback_query(F.data == "wipe_cancel")
+async def wipe_cancel(callback: types.CallbackQuery, bot: Bot):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("❌ Доступ запрещен", show_alert=True)
+        return
+    await callback.message.edit_text("❌ Отменено. Пользователь не тронут.", parse_mode=None)
+    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await callback.answer()
 
 
 # ============================================
@@ -269,7 +497,7 @@ async def admin_send_comment(message: types.Message, state: FSMContext, bot: Bot
 
 
 # ============================================
-# /update_list — ОЧИСТКА СПИСКА ГОСТЕЙ (анкеты остаются!)
+# /update_list — ОЧИСТКА СПИСКА ГОСТЕЙ
 # ============================================
 
 @router.message(Command("update_list"), F.from_user.id == ADMIN_ID)
@@ -311,7 +539,7 @@ async def update_list_cancel(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# /export — CSV со всеми пользователями
+# /export — CSV
 # ============================================
 
 @router.message(Command("export"), F.from_user.id == ADMIN_ID)
@@ -354,7 +582,7 @@ async def cmd_export(message: types.Message, bot: Bot):
 
 
 # ============================================
-# /clear_all — УДАЛЕНИЕ ВСЕХ ОДОБРЕННЫХ АНКЕТ
+# /clear_all
 # ============================================
 
 @router.message(Command("clear_all"), F.from_user.id == ADMIN_ID)
@@ -362,7 +590,8 @@ async def cmd_clear_all(message: types.Message):
     await message.answer(
         "⚠️ **ВНИМАНИЕ!**\n\n"
         "Это удалит **ВСЕ опубликованные анкеты** из постоянной базы и фото из S3.\n"
-        "Для смены ивента используй /update_list — он только чистит список гостей!\n\n"
+        "Для смены ивента используй /update_list — он только чистит список гостей!\n"
+        "Одного человека точечно: /wipe <tg_id>\n\n"
         "Это действие **НЕЛЬЗЯ ОТМЕНИТЬ**. Подтвердите:",
         parse_mode="Markdown", reply_markup=get_clear_all_confirm_keyboard()
     )
@@ -415,7 +644,8 @@ async def cmd_broadcast(message: types.Message, state: FSMContext):
     await message.answer(
         "📢 **Рассылка уведомлений**\n\n"
         "Введите текст сообщения (поддерживается **Markdown**).\n\n"
-        "❌ /cancel для отмены",
+        "❌ /cancel для отмены\n"
+        "Для анонса с кнопкой «Иду» используй /announce",
         parse_mode="Markdown", reply_markup=get_broadcast_cancel_keyboard()
     )
     await state.set_state(BroadcastForm.message)
