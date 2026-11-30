@@ -18,7 +18,7 @@ from bot.announce_db import get_announce_messages
 
 logger = logging.getLogger(__name__)
 
-TABLES = ("profiles", "user_consents", "user_messages", "announce_messages")
+TABLES = ("profiles", "user_consents", "user_messages", "announce_messages", "menu_media_messages")
 
 
 async def find_tg_id_by_username(username: str):
