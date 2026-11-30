@@ -58,7 +58,7 @@ async def admin_approve(callback: types.CallbackQuery, bot: Bot):
     try:
         await send_menu_message(
             bot, profile['tg_id'],
-            "**Твоя визитка опубликована!**\n\n"
+            "**Твоя анкета опубликована!**\n\n"
             "Теперь ты можешь искать коллабы и записаться на ивент.\n\n"
             "До встречи в Небесном ❤️‍🔥"
         )
@@ -117,7 +117,7 @@ async def admin_send_comment(message: types.Message, state: FSMContext, bot: Bot
             bot, profile['tg_id'],
             f"⚠️ **Организатор запросил изменения**\n\n"
             f"**Комментарий:**\n{escape_markdown(comment)}\n\n"
-            f"Пожалуйста, заполни визитку заново через меню."
+            f"Пожалуйста, заполни анкету заново через меню."
         )
     except Exception as e:
         logger.warning(f"Не удалось отправить комментарий пользователю {profile['tg_id']}: {e}")
