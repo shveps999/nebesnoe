@@ -331,7 +331,7 @@ async def cmd_wipe(message: types.Message, bot: Bot):
             "Удалит: анкеты (и на модерации тоже), фото из S3, согласие на обработку, "
             "служебные записи и сообщения бота в его чате.\n"
             "Следующий /start у него начнётся с политики и кнопки «Согласен».\n\n"
-            "ID смотри в /profiles или /export.",
+            "ID смотри в /profiles или /export. Себя стереть нельзя.",
             parse_mode="Markdown"
         )
         return
@@ -348,6 +348,14 @@ async def cmd_wipe(message: types.Message, bot: Bot):
             )
             return
 
+    if target_id == ADMIN_ID:
+        await message.answer(
+            "🚫 Себя (админа) стереть нельзя — потеряешь анкету и согласие без отката.\n\n"
+            "Тестируй /wipe на втором аккаунте.",
+            parse_mode=None
+        )
+        return
+
     info = await collect_user_summary(target_id)
     lines = [f"🧨 **Полное удаление:** `{target_id}`", ""]
     if info["profiles"]:
@@ -362,8 +370,6 @@ async def cmd_wipe(message: types.Message, bot: Bot):
     lines.append(f"• Служебных сообщений в учёте: {info['tracked']}")
     lines.append("")
     lines.append("После подтверждения человек станет «новым»: снова политика → «Согласен» → анкета.")
-    if target_id == ADMIN_ID:
-        lines.append("\n⚠️ Это **твой** аккаунт — сотрёшь и себя тоже.")
 
     await message.answer("\n".join(lines), parse_mode="Markdown",
                          reply_markup=get_wipe_confirm_keyboard(target_id))
@@ -375,21 +381,38 @@ async def wipe_confirm(callback: types.CallbackQuery, state: FSMContext, bot: Bo
         await callback.answer("❌ Доступ запрещен", show_alert=True)
         return
     target_id = int(callback.data.split(":", 1)[1])
+    if target_id == ADMIN_ID:
+        await callback.answer("🚫 Себя стереть нельзя", show_alert=True)
+        return
+
     await callback.message.edit_text(f"⏳ стираю пользователя `{target_id}`...", parse_mode="Markdown")
     await callback.answer()
 
     stats = await wipe_user(bot, target_id, fsm_storage=state.storage)
 
-    await callback.message.edit_text(
-        f"✅ **Пользователь `{target_id}` стёрт**\n\n"
-        f"• Анкет удалено: **{stats['profiles']}**\n"
-        f"• Фото из S3: **{stats['photos']}**\n"
-        f"• Согласие удалено: **{'да' if stats['consent'] else 'не было'}**\n"
-        f"• Сообщений в чате удалено: **{stats['messages']}**\n"
-        f"• Форма сброшена: **{'да' if stats['fsm'] else 'нет'}**\n\n"
-        f"При следующем /start он увидит политику и кнопку «Согласен».",
-        parse_mode="Markdown"
-    )
+    lines = [
+        f"{'✅' if stats['ok'] else '⚠️'} **Пользователь `{target_id}`**",
+        "",
+        f"• Анкет удалено: **{stats['profiles']}**",
+        f"• Фото из S3: **{stats['photos']}**",
+        f"• Согласие удалено: **{'да' if stats['consent'] else 'не было'}**",
+        f"• Сообщений в чате удалено: **{stats['messages']}**",
+        f"• Форма сброшена: **{'да' if stats['fsm'] else 'нет'}**",
+    ]
+    if stats["left"]:
+        left = ", ".join(f"{t}: {n}" for t, n in stats["left"].items() if n)
+        lines.append("")
+        lines.append(f"🔎 Контроль: {left or 'в базе не осталось ни одной строки'}")
+    if stats["errors"]:
+        lines.append("")
+        lines.append("❗ Ошибки:")
+        for e in stats["errors"][:5]:
+            lines.append(f"• {escape_markdown(str(e))[:200]}")
+    if stats["ok"]:
+        lines.append("")
+        lines.append("При следующем /start он увидит политику и кнопку «Согласен».")
+
+    await callback.message.edit_text("\n".join(lines), parse_mode="Markdown")
     await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
 
 
