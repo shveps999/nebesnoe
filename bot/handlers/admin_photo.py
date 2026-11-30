@@ -10,7 +10,7 @@ from bot.database import (
 )
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
 from bot.keyboards import get_cancel_keyboard, get_main_menu_inline
-from bot.handlers.start import send_menu_message, delete_message_safe
+from bot.handlers.start import send_menu_message, send_main_menu, delete_message_safe
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -125,7 +125,7 @@ async def admin_setphoto_photo(message: types.Message, state: FSMContext, bot: B
         ),
         parse_mode=None
     )
-    await send_menu_message(bot, message.from_user.id, "🏠 **Главное меню**\n\nВыберите действие:")
+    await send_main_menu(message, bot, message.from_user.id)
     logger.info(f"Admin {message.from_user.id} replaced photo of profile {profile_id}")
 
 
