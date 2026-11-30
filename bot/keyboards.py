@@ -1,19 +1,25 @@
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardButton
-from bot.categories import EVENT_LABEL
+from bot.settings import is_event_enabled, get_event_label
 
 
-def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0):
-    """Кнопки видны всем. Доступ проверяется в хендлерах (алерт, если нет анкеты)."""
+def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, event_enabled=None):
+    """Кнопки видны всем, доступ проверяется в хендлерах.
+    Пункты ивента показываются только когда ивент включён (/event_on)."""
+    if event_enabled is None:
+        event_enabled = is_event_enabled()
+    label = get_event_label()
+
     b = InlineKeyboardBuilder()
 
-    if is_going:
-        b.button(text="✅ Я иду · отменить запись", callback_data="rsvp_toggle")
-    else:
-        b.button(text=f"🎟 Записаться на вечеринку {EVENT_LABEL}", callback_data="rsvp_toggle")
+    if event_enabled:
+        if is_going:
+            b.button(text="✅ Я иду · отменить запись", callback_data="rsvp_toggle")
+        else:
+            b.button(text=f"🎟 Записаться на вечеринку {label}", callback_data="rsvp_toggle")
 
-    guests_text = f"👀 Кто уже идёт ({guests_count})" if guests_count else "👀 Кто уже идёт"
-    b.button(text=guests_text, callback_data="guest_list")
+        guests_text = f"👀 Кто уже идёт ({guests_count})" if guests_count else "👀 Кто уже идёт"
+        b.button(text=guests_text, callback_data="guest_list")
 
     b.button(text="🤝 Найти людей для коллаба", callback_data="collab_search")
 
@@ -29,10 +35,12 @@ def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0):
 def get_manage_profile_keyboard(is_going=False):
     b = InlineKeyboardBuilder()
     b.button(text="📝 Редактировать анкету", callback_data="edit_profile")
-    if is_going:
-        b.button(text="❌ Отменить запись на вечеринку", callback_data="rsvp_manage")
-    else:
-        b.button(text=f"🎟 Записаться на вечеринку {EVENT_LABEL}", callback_data="rsvp_manage")
+    if is_event_enabled():
+        label = get_event_label()
+        if is_going:
+            b.button(text="❌ Отменить запись на вечеринку", callback_data="rsvp_manage")
+        else:
+            b.button(text=f"🎟 Записаться на вечеринку {label}", callback_data="rsvp_manage")
     b.button(text="🗑 Удалить анкету", callback_data="delete_profile")
     b.button(text="🏠 В главное меню", callback_data="back_to_menu")
     b.adjust(1)
