@@ -21,8 +21,11 @@ from bot.categories import (
     OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN,
     parse_keys, labels
 )
-from bot.settings import is_event_enabled, get_event_label
+from bot.settings import is_event_enabled, get_event_label, get_menu_media
 from bot.announce_db import get_announce_messages, clear_announce_messages
+from bot.menu_media import (
+    get_menu_media_message, save_menu_media_message, clear_menu_media_message
+)
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -32,8 +35,6 @@ PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1bAcr5y_Ne3oFTOYPK8TXbO
 EVENT_OFF_ALERT = "🌙 Сейчас нет активной вечеринки. Как только анонсируем новую — кнопки записи и списка гостей вернутся в меню."
 NEED_PROFILE_ALERT = "⚠️ Сначала добавьте анкету и дождитесь одобрения — тогда сможете записаться 😉"
 
-# ✅ Приветствие-памятка. Отправляется ОДИН раз после согласия.
-# Его message_id нигде не сохраняется — значит бот его никогда не удалит.
 WELCOME_TEXT = (
     "🎉 Добро пожаловать в Небесное!\n\n"
     "Это бот творческих вечеринок. Здесь ты записываешься на ивент, "
@@ -46,7 +47,6 @@ WELCOME_TEXT = (
     "📌 Это сообщение останется здесь как памятка. Меню и все кнопки — ниже 👇"
 )
 
-# Пауза между приветствием и главным меню (секунды)
 WELCOME_MENU_DELAY = 1.0
 
 
@@ -79,7 +79,6 @@ async def _guests_count() -> int:
 
 
 async def _delete_guest_list(bot, user_tg_id):
-    """Точное удаление стены гостей по сохранённым ID"""
     ids = await get_user_list_messages(user_tg_id)
     if ids:
         for mid in ids:
@@ -88,11 +87,63 @@ async def _delete_guest_list(bot, user_tg_id):
 
 
 async def _drop_menu_anchor(bot, user_tg_id):
-    """Удалить старое меню-якорь, чтобы в чате не было двух меню."""
     last_id = await get_user_last_message(user_tg_id)
     if last_id and last_id > 0:
         await delete_message_safe(bot, user_tg_id, last_id)
         await save_user_message(user_tg_id, None)
+
+
+# ============================================
+# ГИФКА НАД МЕНЮ
+# ============================================
+
+async def _drop_menu_media(bot, user_tg_id):
+    """Удалить предыдущую гифку меню."""
+    try:
+        mid = await get_menu_media_message(user_tg_id)
+        if mid:
+            await delete_message_safe(bot, user_tg_id, mid)
+            await clear_menu_media_message(user_tg_id)
+    except Exception as e:
+        logger.warning(f"Не удалось убрать меню-медиа {user_tg_id}: {e}")
+
+
+async def _send_menu_media(bot, user_tg_id):
+    """Отправить гифку/картинку, которая будет висеть прямо над меню."""
+    file_id, kind = get_menu_media()
+    if not file_id:
+        return None
+    try:
+        if kind == "photo":
+            msg = await bot.send_photo(chat_id=user_tg_id, photo=file_id)
+        else:
+            msg = await bot.send_animation(chat_id=user_tg_id, animation=file_id)
+    except Exception as e:
+        logger.warning(f"Не удалось отправить меню-медиа {user_tg_id}: {e}")
+        return None
+    await save_menu_media_message(user_tg_id, msg.message_id)
+    return msg
+
+
+async def clear_interactive_screens(bot: Bot, user_tg_id: int, delete_announces: bool = True):
+    """Снести всё интерактивное: гостей, меню, гифку и прошлые анонсы.
+    Используется перед рассылкой анонса."""
+    try:
+        await _delete_guest_list(bot, user_tg_id)
+    except Exception as e:
+        logger.warning(f"clean guests {user_tg_id}: {e}")
+    try:
+        await _drop_menu_anchor(bot, user_tg_id)
+    except Exception as e:
+        logger.warning(f"clean menu {user_tg_id}: {e}")
+    await _drop_menu_media(bot, user_tg_id)
+    if delete_announces:
+        try:
+            for mid in await get_announce_messages(user_tg_id):
+                await delete_message_safe(bot, user_tg_id, mid)
+            await clear_announce_messages(user_tg_id)
+        except Exception as e:
+            logger.warning(f"clean announces {user_tg_id}: {e}")
 
 
 # ============================================
@@ -186,6 +237,10 @@ async def send_menu_message(bot: Bot, user_tg_id: int, text: str,
         if last_id and last_id > 0:
             await delete_message_safe(bot, user_tg_id, last_id)
 
+    # гифка всегда пересоздаётся, чтобы висеть ровно над текущим меню
+    await _drop_menu_media(bot, user_tg_id)
+    await _send_menu_media(bot, user_tg_id)
+
     msg = await bot.send_message(
         chat_id=user_tg_id, text=text, parse_mode=parse_mode,
         reply_markup=get_main_menu_inline(has_profile, is_going, guests_count, event_on)
@@ -202,7 +257,7 @@ async def send_main_menu(message: types.Message, bot: Bot, user_tg_id: int, dele
 
 
 # ============================================
-# СОГЛАСИЕ (оферта) + ПРИВЕТСТВИЕ
+# СОГЛАСИЕ + ПРИВЕТСТВИЕ
 # ============================================
 
 async def show_consent_flow(message: types.Message, bot: Bot):
@@ -231,7 +286,6 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
     await save_user_consent(user_tg_id)
     await callback.answer()
 
-    # Удаляем ТОЛЬКО экран с офертой
     saved_id = await get_user_last_message(user_tg_id)
     if saved_id and saved_id < 0:
         await delete_message_safe(bot, user_tg_id, abs(saved_id))
@@ -239,7 +293,6 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
         await delete_message_safe(bot, user_tg_id, callback.message.message_id)
     await save_user_message(user_tg_id, None)
 
-    # ✅ Приветствие-памятка: ID не сохраняем → оно останется в чате навсегда
     if not already_consented:
         try:
             await bot.send_message(
@@ -249,7 +302,6 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
         except Exception as e:
             logger.warning(f"Не удалось отправить приветствие {user_tg_id}: {e}")
         else:
-            # пауза, чтобы приветствие не «склеивалось» с меню
             try:
                 await bot.send_chat_action(chat_id=user_tg_id, action="typing")
             except Exception:
@@ -310,9 +362,9 @@ async def announce_go_callback(callback: types.CallbackQuery, bot: Bot):
     except TelegramBadRequest:
         pass
 
-    # чтобы не осталось второго меню со старым состоянием кнопки
     await _delete_guest_list(bot, user_tg_id)
     await _drop_menu_anchor(bot, user_tg_id)
+    await _drop_menu_media(bot, user_tg_id)
 
 
 @router.callback_query(F.data == "announce_menu")
@@ -328,7 +380,6 @@ async def announce_menu_callback(callback: types.CallbackQuery, bot: Bot, state:
         await delete_message_safe(bot, user_tg_id, data["last_message_id"])
     await state.clear()
 
-    # снимаем кнопки со ВСЕХ прошлых анонсов — остаётся только текст
     announce_ids = await get_announce_messages(user_tg_id)
     for mid in announce_ids:
         try:
@@ -342,14 +393,13 @@ async def announce_menu_callback(callback: types.CallbackQuery, bot: Bot, state:
     except Exception:
         pass
 
-    # чистим стену гостей и старое меню → меню будет ровно одно
     await _delete_guest_list(bot, user_tg_id)
     await _drop_menu_anchor(bot, user_tg_id)
     await send_main_menu(callback.message, bot, user_tg_id, delete_old=False)
 
 
 # ============================================
-# ЗАПИСЬ НА ВЕЧЕРИНКУ (RSVP)
+# ЗАПИСЬ НА ВЕЧЕРИНКУ
 # ============================================
 
 async def _toggle_rsvp(callback: types.CallbackQuery, bot: Bot, from_manage: bool):
@@ -429,7 +479,6 @@ def _card_caption(p, idx, total, word="Анкета"):
 
 
 async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str, kb=None):
-    """Фото по кэшу file_id; протух — по URL и обновить кэш; нет фото — текст"""
     fid = p.get('photo_file_id')
     if p.get('photo_url'):
         if fid:
@@ -448,7 +497,7 @@ async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str
 
 
 # ============================================
-# КТО УЖЕ ИДЁТ: стена отдельных сообщений
+# КТО УЖЕ ИДЁТ
 # ============================================
 
 async def _send_guest_wall(bot: Bot, user_tg_id: int, guests: list):
@@ -456,6 +505,7 @@ async def _send_guest_wall(bot: Bot, user_tg_id: int, guests: list):
     last_id = await get_user_last_message(user_tg_id)
     if last_id and last_id > 0:
         await delete_message_safe(bot, user_tg_id, last_id)
+    await _drop_menu_media(bot, user_tg_id)
 
     sent_ids = []
     total = len(guests)
@@ -485,6 +535,7 @@ async def guest_list_callback(callback: types.CallbackQuery, bot: Bot):
     await callback.answer()
     guests = await get_event_guests()
     if not guests:
+        await _drop_menu_media(bot, user_tg_id)
         try:
             await callback.message.edit_text(
                 f"Пока никто не записался на вечеринку {get_event_label()} 😴\n\n"
@@ -522,11 +573,10 @@ async def refresh_list_callback(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# КОЛЛАБА: фильтр + карусель
+# КОЛЛАБА
 # ============================================
 
 def _collab_filter_text(selected: list) -> str:
-    """Текст фильтра с интерактивным списком выбранного (без эмодзи)."""
     chosen = labels(selected, OCCUPATIONS_PLAIN) if selected else "ничего"
     return (
         "🤝 **Кого ищем?**\n\n"
@@ -562,11 +612,12 @@ async def _start_view(callback, bot, state, profiles, ctx):
     ids = [p['id'] for p in profiles]
     await state.update_data(view_ids=ids, view_idx=0, view_ctx=ctx)
     await delete_message_safe(bot, user_tg_id, callback.message.message_id)
+    await _drop_menu_media(bot, user_tg_id)
     await _send_card(bot, user_tg_id, profiles[0], 0, len(ids), ctx)
 
 
 @router.callback_query(F.data == "collab_search")
-async def collab_search_callback(callback: types.CallbackQuery, state: FSMContext):
+async def collab_search_callback(callback: types.CallbackQuery, bot: Bot, state: FSMContext):
     user_tg_id = callback.from_user.id
     if not await user_has_consented(user_tg_id):
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
@@ -576,6 +627,7 @@ async def collab_search_callback(callback: types.CallbackQuery, state: FSMContex
         return
     await callback.answer()
     await state.update_data(search_sel=[])
+    await _drop_menu_media(bot, user_tg_id)
     try:
         await callback.message.edit_text(
             _collab_filter_text([]), parse_mode="Markdown",
