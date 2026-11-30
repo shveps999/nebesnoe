@@ -1,10 +1,10 @@
 """
-Хранение ID сообщений-анонсов, чтобы потом снимать с них кнопки
-и не плодить дубли меню. Таблица создаётся сама при первом использовании.
+Хранение ID сообщений-анонсов, чтобы снимать с них кнопки и не плодить дубли меню.
+Работает через пул проекта: bot.database._get_pool() + async with pool.acquire().
 """
 import logging
 
-from bot.database import get_connection
+from bot.database import _get_pool
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS announce_messages (
     message_id BIGINT NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_announce_tg (tg_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+)
 """
 
 
@@ -30,8 +30,8 @@ async def _ensure(cur):
 
 async def save_announce_message(tg_id: int, message_id: int):
     try:
-        conn = await get_connection()
-        try:
+        pool = await _get_pool()
+        async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await _ensure(cur)
                 await cur.execute(
@@ -39,16 +39,14 @@ async def save_announce_message(tg_id: int, message_id: int):
                     (tg_id, message_id)
                 )
             await conn.commit()
-        finally:
-            conn.close()
     except Exception as e:
         logger.warning(f"Не удалось сохранить анонс {tg_id}/{message_id}: {e}")
 
 
 async def get_announce_messages(tg_id: int) -> list:
     try:
-        conn = await get_connection()
-        try:
+        pool = await _get_pool()
+        async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await _ensure(cur)
                 await cur.execute(
@@ -56,9 +54,7 @@ async def get_announce_messages(tg_id: int) -> list:
                     (tg_id,)
                 )
                 rows = await cur.fetchall() or []
-                return [int(r["message_id"] if isinstance(r, dict) else r[0]) for r in rows]
-        finally:
-            conn.close()
+                return [int(r[0]) for r in rows]
     except Exception as e:
         logger.warning(f"Не удалось получить анонсы {tg_id}: {e}")
         return []
@@ -66,13 +62,11 @@ async def get_announce_messages(tg_id: int) -> list:
 
 async def clear_announce_messages(tg_id: int):
     try:
-        conn = await get_connection()
-        try:
+        pool = await _get_pool()
+        async with pool.acquire() as conn:
             async with conn.cursor() as cur:
                 await _ensure(cur)
                 await cur.execute("DELETE FROM announce_messages WHERE tg_id = %s", (tg_id,))
             await conn.commit()
-        finally:
-            conn.close()
     except Exception as e:
         logger.warning(f"Не удалось очистить анонсы {tg_id}: {e}")
