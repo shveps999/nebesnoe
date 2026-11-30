@@ -16,7 +16,7 @@ from bot.database import (
 )
 from bot.config import ADMIN_ID, MODERATION_CHAT_ID
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
-from bot.categories import OCCUPATIONS, LOOKING, parse_keys, labels
+from bot.categories import OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN, parse_keys, labels
 from bot.handlers.start import send_menu_message, delete_message_safe
 
 logger = logging.getLogger(__name__)
@@ -95,10 +95,12 @@ def get_works_line(data: dict) -> str:
 
 
 def format_selected(selected: list, mapping: dict) -> str:
-    """Форматирует список выбранных категорий для отображения"""
+    """Форматирует список выбранных категорий для отображения (без эмодзи)"""
     if not selected:
         return "ничего"
-    return ", ".join([mapping.get(key, key) for key in selected])
+    # Используем plain-словари для отображения
+    plain_mapping = OCCUPATIONS_PLAIN if mapping == OCCUPATIONS else LOOKING_PLAIN
+    return ", ".join([plain_mapping.get(key, key) for key in selected])
 
 
 TG_PROMPT = (
@@ -540,8 +542,8 @@ async def process_photo_not_photo(message: types.Message, state: FSMContext, bot
 async def notify_moderation(bot: Bot, user_id: int, data: dict, photo_url: str,
                             profile_id: int, is_edit: bool) -> bool:
     safe_name = escape_markdown(data['name'])
-    safe_occ = escape_markdown(labels(data.get('occupations') or [], OCCUPATIONS))
-    safe_look = escape_markdown(labels(data.get('looking') or [], LOOKING))
+    safe_occ = escape_markdown(labels(data.get('occupations') or [], OCCUPATIONS_PLAIN))
+    safe_look = escape_markdown(labels(data.get('looking') or [], LOOKING_PLAIN))
     tg_username = data.get('tg_username')
     safe_tg = escape_markdown(tg_username) if tg_username else None
     tg_line = f"\n🔗 Тг: {safe_tg}" if safe_tg else ""
