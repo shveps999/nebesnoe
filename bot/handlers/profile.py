@@ -7,7 +7,7 @@ from aiogram.filters import StateFilter
 from aiogram.types import URLInputFile
 from aiogram.exceptions import TelegramBadRequest
 from bot.keyboards import (
-    get_cancel_keyboard, get_main_menu_inline, get_manage_profile_keyboard,
+    get_cancel_keyboard, get_manage_profile_keyboard,
     get_confirm_delete_keyboard, get_moderation_keyboard, get_multiselect_keyboard
 )
 from bot.database import (
@@ -17,13 +17,13 @@ from bot.database import (
 from bot.config import ADMIN_ID, MODERATION_CHAT_ID
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
 from bot.categories import OCCUPATIONS, LOOKING, parse_keys, labels
+from bot.handlers.start import send_menu_message, delete_message_safe
 
 logger = logging.getLogger(__name__)
 router = Router()
 
 
 def escape_markdown(text: str) -> str:
-    """Экранирует спецсимволы legacy Markdown. chr(92) = бэкслеш."""
     if not text:
         return text
     escape_chars = r'\_*[`'
@@ -47,13 +47,6 @@ class EditForm(StatesGroup):
     tg_username = State()
     portfolio = State()
     photo = State()
-
-
-async def delete_message_safe(bot: Bot, chat_id: int, message_id: int):
-    try:
-        await bot.delete_message(chat_id=chat_id, message_id=message_id)
-    except Exception:
-        pass
 
 
 def validate_tg_username(text: str) -> bool:
@@ -124,10 +117,6 @@ PORTFOLIO_PROMPT_EDIT = (
 PHOTO_PROMPT = "📸 **Теперь отправь свое фото, чтобы тебя могли узнать на ивенте**\n\n"
 
 
-# ============================================
-# ВХОДНЫЕ КНОПКИ
-# ============================================
-
 @router.callback_query(F.data == "add_profile")
 async def add_profile_callback(callback: types.CallbackQuery, state: FSMContext):
     user_tg_id = callback.from_user.id
@@ -136,11 +125,10 @@ async def add_profile_callback(callback: types.CallbackQuery, state: FSMContext)
         return
     profile = await get_profile_by_tg_id(user_tg_id)
     if profile and profile['status'] == 'approved':
-        await callback.message.answer(
+        await send_menu_message(
+            callback.bot, user_tg_id,
             "ℹ️ **У тебя уже есть одобренная анкета**\n\n"
-            "Если хочешь обновить информацию — используй **Управление анкетой**.",
-            parse_mode="Markdown",
-            reply_markup=get_main_menu_inline(True, bool(profile['is_going_to_event']))
+            "Если хочешь обновить информацию — используй **Управление анкетой**."
         )
         await callback.answer()
         return
@@ -163,8 +151,7 @@ async def manage_profile_callback(callback: types.CallbackQuery):
         return
     profile = await get_profile_by_tg_id(user_tg_id)
     if not profile or profile['status'] != 'approved':
-        await callback.message.answer("❌ У вас нет одобренной анкеты.",
-                                      reply_markup=get_main_menu_inline())
+        await send_menu_message(callback.bot, user_tg_id, "❌ У вас нет одобренной анкеты.")
         await callback.answer()
         return
     await delete_message_safe(callback.bot, user_tg_id, callback.message.message_id)
@@ -184,8 +171,7 @@ async def edit_profile_callback(callback: types.CallbackQuery, state: FSMContext
         return
     profile = await get_profile_by_tg_id(user_tg_id)
     if not profile or profile['status'] != 'approved':
-        await callback.message.answer("❌ У вас нет одобренной анкеты для редактирования.",
-                                      reply_markup=get_main_menu_inline())
+        await send_menu_message(callback.bot, user_tg_id, "❌ У вас нет одобренной анкеты для редактирования.")
         await callback.answer()
         return
     await state.update_data(profile_id=profile['id'], is_edit=True)
@@ -206,7 +192,7 @@ async def delete_profile_callback(callback: types.CallbackQuery):
     user_tg_id = callback.from_user.id
     profile = await get_profile_by_tg_id(user_tg_id)
     if not profile:
-        await callback.message.answer("❌ У вас нет анкеты.", reply_markup=get_main_menu_inline())
+        await send_menu_message(callback.bot, user_tg_id, "❌ У вас нет анкеты.")
         await callback.answer()
         return
     await delete_message_safe(callback.bot, user_tg_id, callback.message.message_id)
@@ -223,15 +209,14 @@ async def delete_profile_confirm(callback: types.CallbackQuery, bot: Bot):
     user_tg_id = callback.from_user.id
     profile = await get_profile_by_tg_id(user_tg_id)
     if not profile:
-        await callback.message.answer("❌ Анкета не найдена.", reply_markup=get_main_menu_inline())
+        await send_menu_message(bot, user_tg_id, "❌ Анкета не найдена.")
         await callback.answer()
         return
     if profile['photo_url']:
         await delete_photo_from_s3(profile['photo_url'])
     await delete_profile_by_tg_id(user_tg_id)
     await delete_message_safe(bot, user_tg_id, callback.message.message_id)
-    await callback.message.answer("**Анкета успешно удалена**\n\n",
-                                  parse_mode="Markdown", reply_markup=get_main_menu_inline())
+    await send_menu_message(bot, user_tg_id, "**Анкета успешно удалена**\n\n")
     logger.info(f"User {user_tg_id} deleted their profile")
     await callback.answer()
 
@@ -239,20 +224,12 @@ async def delete_profile_confirm(callback: types.CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "cancel_process")
 async def cancel_process(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     data = await state.get_data()
-    last_msg_id = data.get('last_message_id')
-    if last_msg_id:
-        await delete_message_safe(bot, callback.from_user.id, last_msg_id)
+    if data.get('last_message_id'):
+        await delete_message_safe(bot, callback.from_user.id, data['last_message_id'])
     await state.clear()
-    profile = await get_profile_by_tg_id(callback.from_user.id)
-    has = bool(profile and profile['status'] == 'approved')
-    going = bool(profile['is_going_to_event']) if has else False
-    await callback.message.answer("❌ Отменено.", reply_markup=get_main_menu_inline(has, going))
+    await send_menu_message(bot, callback.from_user.id, "❌ Отменено.", parse_mode=None)
     await callback.answer()
 
-
-# ============================================
-# ШАГ 1: ИМЯ (общий для добавления и редактирования)
-# ============================================
 
 @router.message(StateFilter(ProfileForm.name, EditForm.name), F.text)
 async def process_name(message: types.Message, state: FSMContext, bot: Bot):
@@ -272,7 +249,6 @@ async def process_name(message: types.Message, state: FSMContext, bot: Bot):
             return
         name = text
 
-    # Предзаполнение категорий при редактировании
     occ_sel = []
     if is_edit:
         profile = await get_profile_by_tg_id(message.from_user.id)
@@ -288,10 +264,6 @@ async def process_name(message: types.Message, state: FSMContext, bot: Bot):
     await state.update_data(last_message_id=msg.message_id)
     await state.set_state(EditForm.occupations if is_edit else ProfileForm.occupations)
 
-
-# ============================================
-# ШАГ 2: РОД ДЕЯТЕЛЬНОСТИ (мультивыбор)
-# ============================================
 
 @router.callback_query(StateFilter(ProfileForm.occupations, EditForm.occupations), F.data.startswith("occ:"))
 async def process_occupations(callback: types.CallbackQuery, state: FSMContext):
@@ -337,10 +309,6 @@ async def process_occupations(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-# ============================================
-# ШАГ 3: КОГО ИЩУТ (мультивыбор)
-# ============================================
-
 @router.callback_query(StateFilter(ProfileForm.looking, EditForm.looking), F.data.startswith("look:"))
 async def process_looking(callback: types.CallbackQuery, state: FSMContext):
     action = callback.data.split(":", 1)[1]
@@ -379,10 +347,6 @@ async def process_looking(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-# ============================================
-# ШАГ 4: TELEGRAM
-# ============================================
-
 @router.message(StateFilter(ProfileForm.tg_username, EditForm.tg_username), F.text)
 async def process_tg_username(message: types.Message, state: FSMContext, bot: Bot):
     data = await state.get_data()
@@ -415,10 +379,6 @@ async def process_tg_username(message: types.Message, state: FSMContext, bot: Bo
     await state.update_data(last_message_id=msg.message_id)
     await state.set_state(EditForm.portfolio if is_edit else ProfileForm.portfolio)
 
-
-# ============================================
-# ШАГ 5: ССЫЛКА НА РАБОТЫ
-# ============================================
 
 @router.message(StateFilter(ProfileForm.portfolio, EditForm.portfolio), F.text)
 async def process_portfolio(message: types.Message, state: FSMContext, bot: Bot):
@@ -462,10 +422,6 @@ async def process_portfolio_not_text(message: types.Message, state: FSMContext, 
     await state.update_data(last_message_id=msg.message_id)
 
 
-# ============================================
-# ШАГ 6: ФОТО -> СОХРАНЕНИЕ
-# ============================================
-
 @router.message(StateFilter(ProfileForm.photo, EditForm.photo), F.photo)
 async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
     data = await state.get_data()
@@ -495,17 +451,13 @@ async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
         )
         sent = await notify_moderation(bot, message.from_user.id, data, photo_url, profile_id, is_edit=True)
         if sent:
-            await message.answer(
-                "**☑️ Мы получили все данные и скоро опубликуем их в общем списке гостей**\n\n",
-                parse_mode="Markdown", reply_markup=get_main_menu_inline()
-            )
+            await send_menu_message(bot, message.from_user.id,
+                                    "**☑️ Мы получили все данные и скоро опубликуем их в общем списке гостей**\n\n")
             logger.info(f"Profile {profile_id} edit submitted by user {message.from_user.id}")
         else:
             await update_profile_status(profile_id, 'approved')
-            await message.answer(
-                "⚠️ **Временная ошибка связи с сервером**\n\nИзменения не отправлены, анкета осталась без изменений. Попробуйте позже.",
-                parse_mode="Markdown", reply_markup=get_main_menu_inline()
-            )
+            await send_menu_message(bot, message.from_user.id,
+                                    "⚠️ **Временная ошибка связи с сервером**\n\nИзменения не отправлены, анкета осталась без изменений. Попробуйте позже.")
         await state.clear()
         return
 
@@ -515,10 +467,8 @@ async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
         tg_username=data.get('tg_username'), photo_url=photo_url,
         portfolio_url=data.get('portfolio_url'), photo_file_id=photo_id
     )
-    await message.answer(
-        "**Мы получили все данные и скоро опубликуем анкету в общем списке**",
-        parse_mode="Markdown", reply_markup=get_main_menu_inline()
-    )
+    await send_menu_message(bot, message.from_user.id,
+                            "**Мы получили все данные и скоро опубликуем анкету в общем списке**")
     await state.clear()
     await notify_moderation(bot, message.from_user.id, data, photo_url, profile_id, is_edit=False)
     logger.info(f"Profile {profile_id} submitted by user {message.from_user.id}")
@@ -535,10 +485,6 @@ async def process_photo_not_photo(message: types.Message, state: FSMContext, bot
     )
     await state.update_data(last_message_id=msg.message_id)
 
-
-# ============================================
-# МОДЕРАЦИЯ
-# ============================================
 
 async def notify_moderation(bot: Bot, user_id: int, data: dict, photo_url: str,
                             profile_id: int, is_edit: bool) -> bool:
