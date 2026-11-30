@@ -1,11 +1,6 @@
 """
-Рантайм-настройки ивента: включён/выключен и дата (label).
-
-Хранятся в JSON-файле (по умолчанию data/event_settings.json),
-переживают рестарт. Менять можно командами /event_on, /event_off, /set_date.
-
-Путь можно переопределить через .env: EVENT_SETTINGS_PATH=/opt/nebesnoe/data/event_settings.json
-Значения по умолчанию берутся из bot.categories.EVENT_LABEL (то, что было в .env).
+Рантайм-настройки: ивент (вкл/выкл, дата) и медиа над меню.
+Хранятся в JSON (data/event_settings.json), переживают рестарт.
 """
 import json
 import logging
@@ -22,6 +17,8 @@ _SETTINGS_PATH = Path(os.getenv("EVENT_SETTINGS_PATH", "data/event_settings.json
 _state = {
     "event_enabled": True,
     "event_label": str(_DEFAULT_LABEL),
+    "menu_media_id": "",
+    "menu_media_kind": "animation",
 }
 _loaded = False
 
@@ -29,7 +26,6 @@ MAX_LABEL_LEN = 32
 
 
 def load_settings(force: bool = False) -> dict:
-    """Ленивая загрузка с диска (один раз за процесс)."""
     global _loaded
     if _loaded and not force:
         return _state
@@ -41,9 +37,13 @@ def load_settings(force: bool = False) -> dict:
             label = str(raw.get("event_label") or "").strip()
             if label:
                 _state["event_label"] = label
-            logger.info(f"Event settings loaded: {_state}")
+            _state["menu_media_id"] = str(raw.get("menu_media_id") or "")
+            kind = str(raw.get("menu_media_kind") or "animation")
+            _state["menu_media_kind"] = kind if kind in ("animation", "photo") else "animation"
+            logger.info(f"Event settings loaded: event_enabled={_state['event_enabled']}, "
+                        f"label={_state['event_label']}, menu_media={'yes' if _state['menu_media_id'] else 'no'}")
     except Exception as e:
-        logger.warning(f"Не удалось прочитать {_SETTINGS_PATH}: {e}. Использую значения по умолчанию.")
+        logger.warning(f"Не удалось прочитать {_SETTINGS_PATH}: {e}")
     _loaded = True
     return _state
 
@@ -56,7 +56,7 @@ def _save() -> bool:
         tmp.replace(_SETTINGS_PATH)
         return True
     except Exception as e:
-        logger.error(f"Не удалось сохранить настройки ивента в {_SETTINGS_PATH}: {e}")
+        logger.error(f"Не удалось сохранить настройки в {_SETTINGS_PATH}: {e}")
         return False
 
 
@@ -69,7 +69,6 @@ def get_event_label() -> str:
 
 
 def set_event_enabled(flag: bool) -> bool:
-    """Вернёт True, если значение изменилось."""
     load_settings()
     changed = _state["event_enabled"] != bool(flag)
     _state["event_enabled"] = bool(flag)
@@ -79,16 +78,12 @@ def set_event_enabled(flag: bool) -> bool:
 
 
 def normalize_event_label(text: str):
-    """Чистит дату/название. Возвращает строку или None, если получилось пусто."""
     if not text:
         return None
     label = text.strip().replace("\n", " ")
-    # символы, которые ломают Markdown в сообщениях меню
     label = re.sub(r'[*_`\[\]]', '', label)
     label = re.sub(r'\s+', ' ', label).strip()
-    if not label:
-        return None
-    return label[:MAX_LABEL_LEN]
+    return label[:MAX_LABEL_LEN] if label else None
 
 
 def set_event_label(label: str) -> bool:
@@ -100,3 +95,31 @@ def set_event_label(label: str) -> bool:
     _save()
     logger.info(f"event_label -> {clean}")
     return True
+
+
+# ---------- медиа над меню ----------
+
+def get_menu_media():
+    """(file_id, kind) или (None, kind), если медиа не задано."""
+    load_settings()
+    return (_state["menu_media_id"] or None), _state["menu_media_kind"]
+
+
+def set_menu_media(file_id: str, kind: str = "animation") -> bool:
+    load_settings()
+    if not file_id:
+        return False
+    _state["menu_media_id"] = file_id
+    _state["menu_media_kind"] = kind if kind in ("animation", "photo") else "animation"
+    _save()
+    logger.info(f"menu_media set: kind={_state['menu_media_kind']}")
+    return True
+
+
+def clear_menu_media() -> bool:
+    load_settings()
+    had = bool(_state["menu_media_id"])
+    _state["menu_media_id"] = ""
+    _save()
+    logger.info("menu_media cleared")
+    return had
