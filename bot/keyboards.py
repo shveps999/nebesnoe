@@ -5,12 +5,13 @@ from bot.categories import EVENT_LABEL
 
 def get_main_menu_inline(has_profile=False, is_going=False):
     b = InlineKeyboardBuilder()
-    if is_going:
-        b.button(text=f"✅ Иду {EVENT_LABEL} · отменить", callback_data="rsvp_toggle")
-    else:
-        b.button(text=f"⚡️ Иду на ивент {EVENT_LABEL}", callback_data="rsvp_toggle")
-    b.button(text=f"🎉 Гости вечеринки {EVENT_LABEL}", callback_data="guest_list")
-    b.button(text="🤝 Найти коллабу", callback_data="collab_search")
+    if has_profile:
+        if is_going:
+            b.button(text=f"✅ Иду {EVENT_LABEL} · отменить", callback_data="rsvp_toggle")
+        else:
+            b.button(text=f"⚡️ Иду на ивент {EVENT_LABEL}", callback_data="rsvp_toggle")
+        b.button(text=f"🎉 Гости вечеринки {EVENT_LABEL}", callback_data="guest_list")
+        b.button(text="🤝 Найти коллабу", callback_data="collab_search")
     b.button(text="🔖 Добавить анкету", callback_data="add_profile")
     if has_profile:
         b.button(text="🗝 Управление анкетой", callback_data="manage_profile")
@@ -41,9 +42,11 @@ def get_multiselect_keyboard(mapping, selected, prefix, done_text="✅ Гото�
     b.adjust(2)
     if all_button:
         b.row(InlineKeyboardButton(text="🌟 Показать всех", callback_data=f"{prefix}:all"))
-    row = [InlineKeyboardButton(text=done_text, callback_data=f"{prefix}:done")]
+    
+    row = []
     if cancel_cb:
         row.append(InlineKeyboardButton(text=cancel_text, callback_data=cancel_cb))
+    row.append(InlineKeyboardButton(text=done_text, callback_data=f"{prefix}:done"))
     b.row(*row)
     return b.as_markup()
 
@@ -84,7 +87,7 @@ def get_consent_keyboard():
 
 def get_cancel_keyboard():
     b = InlineKeyboardBuilder()
-    b.button(text="Отмена", callback_data="cancel_process")
+    b.button(text="❌ Отмена", callback_data="cancel_process")
     return b.as_markup()
 
 
@@ -96,8 +99,8 @@ def get_back_to_menu_keyboard():
 
 def get_confirm_delete_keyboard():
     b = InlineKeyboardBuilder()
-    b.button(text="⚠️ Да, удалить", callback_data="delete_profile_confirm")
     b.button(text="❌ Отмена", callback_data="manage_profile")
+    b.button(text="⚠️ Да, удалить", callback_data="delete_profile_confirm")
     b.adjust(2)
     return b.as_markup()
 
@@ -112,16 +115,16 @@ def get_moderation_keyboard(profile_id):
 
 def get_clear_all_confirm_keyboard():
     b = InlineKeyboardBuilder()
-    b.button(text="⚠️ Да, удалить все", callback_data="clear_all_confirm")
     b.button(text="❌ Отмена", callback_data="clear_all_cancel")
+    b.button(text="⚠️ Да, удалить все", callback_data="clear_all_confirm")
     b.adjust(2)
     return b.as_markup()
 
 
 def get_update_list_confirm_keyboard():
     b = InlineKeyboardBuilder()
-    b.button(text="⚠️ Да, очистить гостей", callback_data="update_list_confirm")
     b.button(text="❌ Отмена", callback_data="update_list_cancel")
+    b.button(text="⚠️ Да, очистить гостей", callback_data="update_list_confirm")
     b.adjust(2)
     return b.as_markup()
 
