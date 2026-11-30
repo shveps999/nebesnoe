@@ -39,7 +39,6 @@ from bot.handlers.start import (
 logger = logging.getLogger(__name__)
 router = Router()
 
-MENU_TEXT = "🏠 **Главное меню**\n\nВыберите действие:"
 ANNOUNCE_MAX = 700
 
 
@@ -453,7 +452,7 @@ async def announce_cancel(callback: types.CallbackQuery, state: FSMContext, bot:
         await callback.message.edit_text("❌ **Анонс отменён.**", parse_mode="Markdown")
     except TelegramBadRequest:
         pass
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     await callback.answer()
 
 
@@ -476,7 +475,7 @@ async def announce_send(callback: types.CallbackQuery, state: FSMContext, bot: B
     if not user_ids:
         await callback.message.edit_text("❌ Нет получателей.", parse_mode=None)
         await state.clear()
-        await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+        await send_main_menu(callback.message, bot, callback.from_user.id)
         return
 
     await callback.message.edit_text("⏳ Чищу экраны и отправляю анонс...", parse_mode=None)
@@ -514,7 +513,7 @@ async def announce_send(callback: types.CallbackQuery, state: FSMContext, bot: B
         parse_mode="Markdown"
     )
     await state.clear()
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     logger.info(f"Announce: sent={sent}, cleaned={cleaned}, failed={failed}, blocked={blocked}, "
                 f"media={'yes' if media_id else 'no'}")
 
@@ -612,7 +611,7 @@ async def wipe_confirm(callback: types.CallbackQuery, state: FSMContext, bot: Bo
         lines.append("При следующем /start он увидит политику и кнопку «Согласен».")
 
     await callback.message.edit_text("\n".join(lines), parse_mode="Markdown")
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
 
 
 @router.callback_query(F.data == "wipe_cancel")
@@ -621,7 +620,7 @@ async def wipe_cancel(callback: types.CallbackQuery, bot: Bot):
         await callback.answer("❌ Доступ запрещен", show_alert=True)
         return
     await callback.message.edit_text("❌ Отменено. Пользователь не тронут.", parse_mode=None)
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     await callback.answer()
 
 
@@ -742,7 +741,7 @@ async def update_list_confirm(callback: types.CallbackQuery, bot: Bot):
         f"✅ Список гостей очищен: снято отметок — **{count}**.\n\nАнкеты не тронуты.",
         parse_mode="Markdown"
     )
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     await callback.answer()
     logger.info(f"Admin reset event list ({count})")
 
@@ -753,7 +752,7 @@ async def update_list_cancel(callback: types.CallbackQuery, bot: Bot):
         await callback.answer("❌ Доступ запрещен", show_alert=True)
         return
     await callback.message.edit_text("❌ Отменено. Список гостей не тронут.", parse_mode=None)
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     await callback.answer()
 
 
@@ -840,7 +839,7 @@ async def clear_all_confirm(callback: types.CallbackQuery, bot: Bot):
     except Exception as e:
         logger.error(f"Ошибка при очистке: {e}")
         await callback.message.edit_text(f"❌ **Ошибка при удалении:**\n\n{str(e)}", parse_mode="Markdown")
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     await callback.answer()
 
 
@@ -850,7 +849,7 @@ async def clear_all_cancel(callback: types.CallbackQuery, bot: Bot):
         await callback.answer("❌ Доступ запрещен", show_alert=True)
         return
     await callback.message.edit_text("❌ **Удаление отменено.**", parse_mode="Markdown")
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     await callback.answer()
 
 
@@ -897,7 +896,7 @@ async def broadcast_cancel(callback: types.CallbackQuery, state: FSMContext, bot
         await callback.message.edit_text("❌ **Рассылка отменена**", parse_mode="Markdown")
     except TelegramBadRequest:
         pass
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     await callback.answer()
 
 
@@ -972,7 +971,7 @@ async def _send_broadcast(callback: types.CallbackQuery, state: FSMContext, bot:
     if not user_ids:
         await callback.message.edit_text(f"❌ **Нет получателей** ({target}).", parse_mode="Markdown")
         await state.clear()
-        await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+        await send_main_menu(callback.message, bot, callback.from_user.id)
         return
 
     await callback.message.edit_text("⏳ **Отправка...**", parse_mode="Markdown")
@@ -1001,5 +1000,5 @@ async def _send_broadcast(callback: types.CallbackQuery, state: FSMContext, bot:
         parse_mode="Markdown"
     )
     await state.clear()
-    await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
     logger.info(f"Broadcast: sent={sent}, failed={failed}, blocked={blocked}, target={target}")
