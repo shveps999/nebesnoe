@@ -1,45 +1,65 @@
-import os
-import json
-
-# Дата/название ивента. Меняется через .env: EVENT_LABEL=22.01
-EVENT_LABEL = os.getenv("EVENT_LABEL", "19.12")
-
+# Категории для выбора (с эмодзи - для кнопок)
 OCCUPATIONS = {
     "musician": "🎵 Музыкант",
-    "producer": "🎛 Продюсер",
     "artist": "🎨 Художник",
+    "photographer": "📸 Фотограф",
     "designer": "✏️ Дизайнер",
-    "actor": "🎭 Актер",
-    "director": "🎬 Режиссер",
-    "photographer": "📷 Фотограф",
-    "videographer": "🎥 Видеограф",
-    "event": "🎪 Event-организатор",
-    "content": "📱 Контент-мейкер",
-    "tech": "🔧 Тех. спец. (свет/звук/IT)",
-    "creative": "✨ Творческая личность",
+    "writer": "✍️ Писатель",
+    "actor": "🎭 Актёр",
+    "dancer": "💃 Танцор",
+    "producer": "🎬 Продюсер",
+    "other": "🌟 Другое"
 }
 
 LOOKING = {
-    "collab": "🤝 Коллаборация",
-    "music": "🎶 Создание музыки",
-    "visual": "🖼 Создание визуала",
-    "project": "🚀 Создание проекта",
-    "venue": "🏛 Площадка",
-    "organizer": "📋 Организатор",
-    "techhelp": "🛠 Тех. помощь",
-    "network": "💬 Общение",
+    "collaboration": "🤝 Коллаборацию",
+    "projects": "📋 Проекты",
+    "networking": "🌐 Нетворкинг",
+    "mentorship": "🎓 Менторство",
+    "friends": "👥 Друзей",
+    "other": "✨ Другое"
 }
 
+# Категории БЕЗ эмодзи (для отображения в тексте)
+OCCUPATIONS_PLAIN = {
+    "musician": "Музыкант",
+    "artist": "Художник",
+    "photographer": "Фотограф",
+    "designer": "Дизайнер",
+    "writer": "Писатель",
+    "actor": "Актёр",
+    "dancer": "Танцор",
+    "producer": "Продюсер",
+    "other": "Другое"
+}
 
-def parse_keys(raw):
-    if not raw:
+LOOKING_PLAIN = {
+    "collaboration": "Коллаборацию",
+    "projects": "Проекты",
+    "networking": "Нетворкинг",
+    "mentorship": "Менторство",
+    "friends": "Друзей",
+    "other": "Другое"
+}
+
+EVENT_LABEL = "1 декабря"
+
+
+def parse_keys(data):
+    """Парсит JSON-строку или список в список ключей"""
+    if not data:
         return []
+    if isinstance(data, list):
+        return data
     try:
-        value = json.loads(raw)
-        return [k for k in value if isinstance(k, str)] if isinstance(value, list) else []
-    except (ValueError, TypeError):
+        import json
+        return json.loads(data)
+    except:
         return []
 
 
 def labels(keys, mapping):
-    return ", ".join(mapping[k] for k in keys if k in mapping)
+    """Преобразует ключи в читаемые названия через mapping"""
+    if not keys:
+        return ""
+    return ", ".join([mapping.get(k, k) for k in keys if k in mapping])
