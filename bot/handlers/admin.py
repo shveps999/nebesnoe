@@ -11,7 +11,8 @@ from aiogram.exceptions import TelegramBadRequest
 from bot.keyboards import (
     get_main_menu_inline, get_clear_all_confirm_keyboard,
     get_broadcast_cancel_keyboard, get_broadcast_audience_keyboard,
-    get_multiselect_keyboard, get_update_list_confirm_keyboard
+    get_multiselect_keyboard, get_update_list_confirm_keyboard,
+    get_cancel_keyboard
 )
 from bot.database import (
     get_pending_profiles, get_approved_profiles, update_profile_status, get_profile_by_id,
@@ -21,9 +22,13 @@ from bot.database import (
 )
 from bot.s3_storage import delete_multiple_photos_from_s3
 from bot.config import ADMIN_ID, MODERATION_CHAT_ID
-from bot.categories import OCCUPATIONS, LOOKING, EVENT_LABEL, parse_keys, labels
+from bot.categories import OCCUPATIONS, LOOKING, parse_keys, labels
+from bot.settings import (
+    is_event_enabled, get_event_label, set_event_enabled,
+    set_event_label, normalize_event_label, MAX_LABEL_LEN
+)
 from bot.handlers.profile import escape_markdown
-from bot.handlers.start import send_menu_message
+from bot.handlers.start import send_menu_message, send_main_menu
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -38,6 +43,136 @@ class AdminEdit(StatesGroup):
 class BroadcastForm(StatesGroup):
     message = State()
     audience = State()
+
+
+class EventDateForm(StatesGroup):
+    label = State()
+
+
+# ============================================
+# РЕЖИМ ИВЕНТА: /event_on, /event_off, /event, /set_date
+# ============================================
+
+def _event_status_text() -> str:
+    if is_event_enabled():
+        mode = "🟢 Ивент ВКЛЮЧЁН"
+        detail = "В меню есть «🎟 Записаться на вечеринку» и «👀 Кто уже идёт»."
+    else:
+        mode = "🌙 Ивент ВЫКЛЮЧЕН"
+        detail = "В меню только коллабы и анкеты."
+    return (
+        f"{mode}\n"
+        f"📅 Дата: **{escape_markdown(get_event_label())}**\n\n"
+        f"{detail}\n\n"
+        f"Команды:\n"
+        f"/event\\_on — включить ивент\n"
+        f"/event\\_off — выключить (между вечеринками)\n"
+        f"/set\\_date 22.01 — сменить дату\n"
+        f"/update\\_list — очистить список гостей"
+    )
+
+
+@router.message(Command("event_on"), F.from_user.id == ADMIN_ID)
+async def cmd_event_on(message: types.Message, bot: Bot):
+    changed = set_event_enabled(True)
+    head = "✅ Ивент включён." if changed else "ℹ️ Ивент уже был включён."
+    await message.answer(
+        f"{head}\n\n{_event_status_text()}",
+        parse_mode="Markdown"
+    )
+    await send_main_menu(message, bot, message.from_user.id)
+    logger.info(f"Admin {message.from_user.id} -> event_on")
+
+
+@router.message(Command("event_off"), F.from_user.id == ADMIN_ID)
+async def cmd_event_off(message: types.Message, bot: Bot):
+    changed = set_event_enabled(False)
+    head = "🌙 Ивент выключен." if changed else "ℹ️ Ивент уже был выключен."
+    await message.answer(
+        f"{head}\n\n{_event_status_text()}\n\n"
+        f"Отметки «иду» в базе сохранены. Если хочешь обнулить гостей — /update\\_list.",
+        parse_mode="Markdown"
+    )
+    await send_main_menu(message, bot, message.from_user.id)
+    logger.info(f"Admin {message.from_user.id} -> event_off")
+
+
+@router.message(Command("event"), F.from_user.id == ADMIN_ID)
+async def cmd_event(message: types.Message, bot: Bot):
+    """/event on | off | (без аргумента — статус)"""
+    parts = (message.text or "").split(maxsplit=1)
+    arg = parts[1].strip().lower() if len(parts) > 1 else ""
+
+    if arg in ("on", "вкл", "включить"):
+        await cmd_event_on(message, bot)
+        return
+    if arg in ("off", "выкл", "выключить"):
+        await cmd_event_off(message, bot)
+        return
+
+    await message.answer(_event_status_text(), parse_mode="Markdown")
+    await send_main_menu(message, bot, message.from_user.id)
+
+
+@router.message(Command("set_date"), F.from_user.id == ADMIN_ID)
+async def cmd_set_date(message: types.Message, state: FSMContext, bot: Bot):
+    parts = (message.text or "").split(maxsplit=1)
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    if not arg:
+        msg = await message.answer(
+            f"📅 Текущая дата: **{escape_markdown(get_event_label())}**\n\n"
+            f"Пришли новую дату или название (до {MAX_LABEL_LEN} символов).\n"
+            f"Например: `22.01` или `22 января`.\n\n"
+            f"Или сразу командой: /set\\_date 22.01",
+            parse_mode="Markdown", reply_markup=get_cancel_keyboard()
+        )
+        await state.update_data(last_message_id=msg.message_id)
+        await state.set_state(EventDateForm.label)
+        return
+
+    await _apply_date(message, state, bot, arg)
+
+
+@router.message(EventDateForm.label, F.text)
+async def process_event_date(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=message.from_user.id,
+                                     message_id=data["last_message_id"])
+        except Exception:
+            pass
+    await _apply_date(message, state, bot, message.text)
+
+
+async def _apply_date(message: types.Message, state: FSMContext, bot: Bot, raw: str):
+    clean = normalize_event_label(raw)
+    if not clean:
+        msg = await message.answer(
+            "❌ Пустая или недопустимая дата. Пришли, например: **22.01**",
+            parse_mode="Markdown", reply_markup=get_cancel_keyboard()
+        )
+        await state.update_data(last_message_id=msg.message_id)
+        await state.set_state(EventDateForm.label)
+        return
+
+    old = get_event_label()
+    set_event_label(clean)
+    await state.clear()
+
+    extra = "" if is_event_enabled() else "\n\n🌙 Ивент сейчас выключен — дата сохранена, но кнопки появятся после /event\\_on."
+    await message.answer(
+        f"✅ Дата обновлена: **{escape_markdown(old)}** → **{escape_markdown(clean)}**\n\n"
+        f"Меню у людей обновится при следующем действии в боте.{extra}",
+        parse_mode="Markdown"
+    )
+    await send_main_menu(message, bot, message.from_user.id)
+    logger.info(f"Admin {message.from_user.id} set event date: {old} -> {clean}")
 
 
 # ============================================
@@ -141,10 +276,10 @@ async def admin_send_comment(message: types.Message, state: FSMContext, bot: Bot
 async def cmd_update_list(message: types.Message):
     await message.answer(
         f"⚠️ **Новый ивент?**\n\n"
-        f"Это снимет отметку «иду» со **всех** гостей вечеринки {EVENT_LABEL}.\n\n"
+        f"Это снимет отметку «иду» со **всех** гостей вечеринки {escape_markdown(get_event_label())}.\n\n"
         f"✅ Сами анкеты останутся в базе и в поиске коллаб — "
-        f"людям нужно будет просто заново нажать ⚡️ на новый ивент.\n\n"
-        f"Не забудь обновить дату: `EVENT_LABEL` в .env + рестарт.",
+        f"людям нужно будет просто заново нажать 🎟 на новый ивент.\n\n"
+        f"Дату теперь меняй командой /set\\_date — в .env лезть не нужно.",
         parse_mode="Markdown", reply_markup=get_update_list_confirm_keyboard()
     )
 
@@ -176,7 +311,7 @@ async def update_list_cancel(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# /export — CSV со всеми пользователями (открывается в Google Таблице)
+# /export — CSV со всеми пользователями
 # ============================================
 
 @router.message(Command("export"), F.from_user.id == ADMIN_ID)
@@ -189,7 +324,7 @@ async def cmd_export(message: types.Message, bot: Bot):
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=';')
     writer.writerow(["tg_id", "Имя", "Telegram", "Род деятельности", "Кого ищут",
-                     "Работы", "Фото", "Статус анкеты", f"Идёт на ивент {EVENT_LABEL}", "Согласие от"])
+                     "Работы", "Фото", "Статус анкеты", f"Идёт на ивент {get_event_label()}", "Согласие от"])
     status_ru = {'approved': 'опубликована', 'pending': 'на модерации'}
     for p in profiles:
         writer.writerow([
@@ -205,7 +340,7 @@ async def cmd_export(message: types.Message, bot: Bot):
         if c['tg_id'] not in profile_tg_ids:
             writer.writerow([c['tg_id'], "", "", "", "", "", "", "без анкеты", "нет", str(c['consented_at'] or "")])
 
-    data = buf.getvalue().encode('utf-8-sig')  # BOM — чтобы Excel/Google не поломали кириллицу
+    data = buf.getvalue().encode('utf-8-sig')
     await bot.send_document(
         chat_id=message.from_user.id,
         document=BufferedInputFile(data, filename="nebesnoe_users.csv"),
@@ -219,7 +354,7 @@ async def cmd_export(message: types.Message, bot: Bot):
 
 
 # ============================================
-# /clear_all — УДАЛЕНИЕ ВСЕХ ОДОБРЕННЫХ АНКЕТ (постоянная база!)
+# /clear_all — УДАЛЕНИЕ ВСЕХ ОДОБРЕННЫХ АНКЕТ
 # ============================================
 
 @router.message(Command("clear_all"), F.from_user.id == ADMIN_ID)
@@ -270,6 +405,10 @@ async def clear_all_cancel(callback: types.CallbackQuery, bot: Bot):
     await send_menu_message(bot, callback.from_user.id, MENU_TEXT)
     await callback.answer()
 
+
+# ============================================
+# /broadcast — РАССЫЛКА
+# ============================================
 
 @router.message(Command("broadcast"), F.from_user.id == ADMIN_ID)
 async def cmd_broadcast(message: types.Message, state: FSMContext):
