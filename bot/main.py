@@ -2,6 +2,7 @@ import asyncio
 import logging
 import sys
 import os
+from logging.handlers import RotatingFileHandler
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
 from bot.config import BOT_TOKEN, ADMIN_ID
@@ -15,7 +16,8 @@ os.environ["PYTHONUNBUFFERED"] = "1"
 
 formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
 
-file_handler = logging.FileHandler("logs/bot.log", encoding="utf-8", mode="a")
+file_handler = RotatingFileHandler("logs/bot.log", maxBytes=5 * 1024 * 1024,
+                                   backupCount=3, encoding="utf-8")
 file_handler.setFormatter(formatter)
 file_handler.setLevel(logging.INFO)
 
@@ -29,48 +31,43 @@ root_logger.handlers = []
 root_logger.addHandler(file_handler)
 root_logger.addHandler(console_handler)
 
+# aiogram пишет через root — свои обработчики не нужны (иначе дубли)
 aiogram_logger = logging.getLogger("aiogram")
 aiogram_logger.setLevel(logging.INFO)
 aiogram_logger.handlers = []
-aiogram_logger.addHandler(file_handler)
-aiogram_logger.addHandler(console_handler)
+aiogram_logger.propagate = True
 
 root_logger.info("=== БОТ ЗАПУЩЕН ===")
-print(">>> TEST STDOUT MESSAGE <<<", flush=True)
 
 async def main():
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
-    
+
     await init_db()
     root_logger.info("База данных инициализирована")
-    
+
     dp.include_router(start.router)
     dp.include_router(profile.router)
     dp.include_router(admin.router)
     dp.include_router(admin_photo.router)
     dp.include_router(admin_stats.router)
-    
+
     @dp.update.middleware()
     async def log_updates(handler, event, data):
         if hasattr(event, 'update_id') and hasattr(event, 'from_user'):
             root_logger.info(f"Update: {event.update_id} from user {event.from_user.id if event.from_user else 'unknown'}")
         return await handler(event, data)
-    
+
     @dp.message(CommandStart())
     async def cmd_start(message: types.Message, bot: Bot):
         user_tg_id = message.from_user.id
-        
         if not await user_has_consented(user_tg_id):
             await show_consent_flow(message, bot)
         else:
             await send_main_menu(message, bot, user_tg_id)
-        
         root_logger.info(f"User {user_tg_id} pressed /start")
-    
+
     root_logger.info("Бот запущен и готов к работе...")
-    print(">>> POLLING STARTED <<<", flush=True)
-    
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
@@ -80,4 +77,3 @@ if __name__ == "__main__":
         root_logger.info("Бот выключен пользователем")
     except Exception as e:
         root_logger.error(f"Критическая ошибка: {e}", exc_info=True)
-        print(f">>> CRITICAL ERROR: {e} <<<", flush=True)
