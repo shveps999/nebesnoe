@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from aiogram import Router, F, types, Bot
@@ -31,6 +32,8 @@ PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1bAcr5y_Ne3oFTOYPK8TXbO
 EVENT_OFF_ALERT = "🌙 Сейчас нет активной вечеринки. Как только анонсируем новую — кнопки записи и списка гостей вернутся в меню."
 NEED_PROFILE_ALERT = "⚠️ Сначала добавьте анкету и дождитесь одобрения — тогда сможете записаться 😉"
 
+# ✅ Приветствие-памятка. Отправляется ОДИН раз после согласия.
+# Его message_id нигде не сохраняется — значит бот его никогда не удалит.
 WELCOME_TEXT = (
     "🎉 Добро пожаловать в Небесное!\n\n"
     "Это бот творческих вечеринок. Здесь ты записываешься на ивент, "
@@ -42,6 +45,9 @@ WELCOME_TEXT = (
     "🤝 Коллаба — это совместный проект: трек, съёмка, выставка, сет — что угодно.\n\n"
     "📌 Это сообщение останется здесь как памятка. Меню и все кнопки — ниже 👇"
 )
+
+# Пауза между приветствием и главным меню (секунды)
+WELCOME_MENU_DELAY = 1.0
 
 
 def display_portfolio_url(url):
@@ -73,6 +79,7 @@ async def _guests_count() -> int:
 
 
 async def _delete_guest_list(bot, user_tg_id):
+    """Точное удаление стены гостей по сохранённым ID"""
     ids = await get_user_list_messages(user_tg_id)
     if ids:
         for mid in ids:
@@ -195,7 +202,7 @@ async def send_main_menu(message: types.Message, bot: Bot, user_tg_id: int, dele
 
 
 # ============================================
-# СОГЛАСИЕ + ПРИВЕТСТВИЕ
+# СОГЛАСИЕ (оферта) + ПРИВЕТСТВИЕ
 # ============================================
 
 async def show_consent_flow(message: types.Message, bot: Bot):
@@ -224,6 +231,7 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
     await save_user_consent(user_tg_id)
     await callback.answer()
 
+    # Удаляем ТОЛЬКО экран с офертой
     saved_id = await get_user_last_message(user_tg_id)
     if saved_id and saved_id < 0:
         await delete_message_safe(bot, user_tg_id, abs(saved_id))
@@ -231,6 +239,7 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
         await delete_message_safe(bot, user_tg_id, callback.message.message_id)
     await save_user_message(user_tg_id, None)
 
+    # ✅ Приветствие-памятка: ID не сохраняем → оно останется в чате навсегда
     if not already_consented:
         try:
             await bot.send_message(
@@ -239,6 +248,13 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
             )
         except Exception as e:
             logger.warning(f"Не удалось отправить приветствие {user_tg_id}: {e}")
+        else:
+            # пауза, чтобы приветствие не «склеивалось» с меню
+            try:
+                await bot.send_chat_action(chat_id=user_tg_id, action="typing")
+            except Exception:
+                pass
+            await asyncio.sleep(WELCOME_MENU_DELAY)
 
     await send_main_menu(callback.message, bot, user_tg_id, delete_old=False)
     logger.info(f"User {user_tg_id} gave consent")
@@ -413,6 +429,7 @@ def _card_caption(p, idx, total, word="Анкета"):
 
 
 async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str, kb=None):
+    """Фото по кэшу file_id; протух — по URL и обновить кэш; нет фото — текст"""
     fid = p.get('photo_file_id')
     if p.get('photo_url'):
         if fid:
@@ -431,7 +448,7 @@ async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str
 
 
 # ============================================
-# КТО УЖЕ ИДЁТ
+# КТО УЖЕ ИДЁТ: стена отдельных сообщений
 # ============================================
 
 async def _send_guest_wall(bot: Bot, user_tg_id: int, guests: list):
