@@ -21,8 +21,6 @@ from bot.categories import OCCUPATIONS, LOOKING, EVENT_LABEL, parse_keys, labels
 logger = logging.getLogger(__name__)
 router = Router()
 
-PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1bAcr5y_Ne3oFTOYPK8TXbOe09e-ZyMJhHrb8fpMug0M/edit?usp=sharing"
-
 
 def display_portfolio_url(url):
     if not url:
@@ -45,17 +43,12 @@ async def _can_view(user_tg_id):
 
 
 async def _delete_guest_list(bot, user_tg_id):
-    """Точное удаление стены гостей по сохранённым ID"""
     ids = await get_user_list_messages(user_tg_id)
     if ids:
         for mid in ids:
             await delete_message_safe(bot, user_tg_id, mid)
         await save_user_list_messages(user_tg_id, [])
 
-
-# ============================================
-# ЕДИНОЕ МЕНЮ: все сообщения с кнопками меню — только через эту функцию
-# ============================================
 
 async def send_menu_message(bot: Bot, user_tg_id: int, text: str,
                             delete_old: bool = True, parse_mode: str = "Markdown"):
@@ -82,10 +75,6 @@ async def send_main_menu(message: types.Message, bot: Bot, user_tg_id: int, dele
                                    "🏠 **Главное меню**\n\nВыберите действие:",
                                    delete_old=delete_old)
 
-
-# ============================================
-# СОГЛАСИЕ
-# ============================================
 
 async def show_consent_flow(message: types.Message, bot: Bot):
     tg_id = message.from_user.id
@@ -136,10 +125,6 @@ async def back_to_menu_callback(callback: types.CallbackQuery, bot: Bot, state: 
     await send_main_menu(callback.message, bot, user_tg_id, delete_old=False)
 
 
-# ============================================
-# RSVP
-# ============================================
-
 async def _toggle_rsvp(callback: types.CallbackQuery, from_manage: bool):
     user_tg_id = callback.from_user.id
     if not await user_has_consented(user_tg_id):
@@ -147,7 +132,7 @@ async def _toggle_rsvp(callback: types.CallbackQuery, from_manage: bool):
         return
     profile = await get_profile_by_tg_id(user_tg_id)
     if not profile or profile['status'] != 'approved':
-        await callback.answer("⚠️ Сначала добавь анкету и дождись одобрения — тогда сможешь записаться 😉", show_alert=True)
+        await callback.answer("⚠️ Сначала добавьте анкету, чтобы записаться на ивент 😉", show_alert=True)
         return
     new_state = not bool(profile['is_going_to_event'])
     await set_event_going(user_tg_id, new_state)
@@ -173,10 +158,6 @@ async def rsvp_manage_callback(callback: types.CallbackQuery):
     await _toggle_rsvp(callback, from_manage=True)
 
 
-# ============================================
-# КАРТОЧКИ: отправка и подпись
-# ============================================
-
 def _card_caption(p, idx, total, word="Анкета"):
     occ = labels(parse_keys(p.get('occupations')), OCCUPATIONS)
     look = labels(parse_keys(p.get('looking')), LOOKING)
@@ -193,7 +174,6 @@ def _card_caption(p, idx, total, word="Анкета"):
 
 
 async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str, kb=None):
-    """Фото по кэшу file_id; протух — по URL и обновить кэш; нет фото — текст"""
     fid = p.get('photo_file_id')
     if p.get('photo_url'):
         if fid:
@@ -210,10 +190,6 @@ async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str
     return await bot.send_message(chat_id=user_tg_id, text=caption, parse_mode=None,
                                   disable_web_page_preview=True, reply_markup=kb)
 
-
-# ============================================
-# ГОСТИ: стена отдельных сообщений
-# ============================================
 
 async def _send_guest_wall(bot: Bot, user_tg_id: int, guests: list):
     await _delete_guest_list(bot, user_tg_id)
@@ -241,7 +217,7 @@ async def guest_list_callback(callback: types.CallbackQuery, bot: Bot):
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
         return
     if not await _can_view(user_tg_id):
-        await callback.answer("⚠️ Сначала добавь свою анкету — просмотр доступен участникам 😉", show_alert=True)
+        await callback.answer("⚠️ Сначала добавьте анкету, чтобы просмотреть список гостей 😉", show_alert=True)
         return
     await callback.answer()
     guests = await get_event_guests()
@@ -276,10 +252,6 @@ async def refresh_list_callback(callback: types.CallbackQuery, bot: Bot):
                                 parse_mode=None)
 
 
-# ============================================
-# КОЛЛАБА: фильтр + карусель
-# ============================================
-
 async def _send_card(bot, user_tg_id, p, idx, total, ctx):
     kb = get_card_keyboard(ctx, p)
     msg = await _send_profile_message(bot, user_tg_id, p, _card_caption(p, idx, total), kb)
@@ -311,7 +283,7 @@ async def collab_search_callback(callback: types.CallbackQuery, state: FSMContex
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
         return
     if not await _can_view(user_tg_id):
-        await callback.answer("⚠️ Сначала добавь свою анкету — просмотр доступен участникам 😉", show_alert=True)
+        await callback.answer("⚠️ Сначала добавьте анкету, чтобы искать коллабы 😉", show_alert=True)
         return
     await callback.answer()
     await state.update_data(search_sel=[])
