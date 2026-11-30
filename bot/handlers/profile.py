@@ -233,6 +233,10 @@ async def cancel_process(callback: types.CallbackQuery, state: FSMContext, bot: 
 
 @router.message(StateFilter(ProfileForm.name, EditForm.name), F.text)
 async def process_name(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
     data = await state.get_data()
     is_edit = bool(data.get('is_edit'))
     if data.get('last_message_id'):
@@ -349,6 +353,10 @@ async def process_looking(callback: types.CallbackQuery, state: FSMContext):
 
 @router.message(StateFilter(ProfileForm.tg_username, EditForm.tg_username), F.text)
 async def process_tg_username(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
     data = await state.get_data()
     is_edit = bool(data.get('is_edit'))
     if data.get('last_message_id'):
@@ -382,6 +390,10 @@ async def process_tg_username(message: types.Message, state: FSMContext, bot: Bo
 
 @router.message(StateFilter(ProfileForm.portfolio, EditForm.portfolio), F.text)
 async def process_portfolio(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
     data = await state.get_data()
     is_edit = bool(data.get('is_edit'))
     if data.get('last_message_id'):
@@ -412,6 +424,10 @@ async def process_portfolio(message: types.Message, state: FSMContext, bot: Bot)
 
 @router.message(StateFilter(ProfileForm.portfolio, EditForm.portfolio))
 async def process_portfolio_not_text(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
     data = await state.get_data()
     if data.get('last_message_id'):
         await delete_message_safe(bot, message.from_user.id, data['last_message_id'])
@@ -424,6 +440,10 @@ async def process_portfolio_not_text(message: types.Message, state: FSMContext, 
 
 @router.message(StateFilter(ProfileForm.photo, EditForm.photo), F.photo)
 async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
     data = await state.get_data()
     is_edit = bool(data.get('is_edit'))
     if data.get('last_message_id'):
@@ -476,6 +496,10 @@ async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
 
 @router.message(StateFilter(ProfileForm.photo, EditForm.photo))
 async def process_photo_not_photo(message: types.Message, state: FSMContext, bot: Bot):
+    try:
+        await message.delete()
+    except Exception:
+        pass
     data = await state.get_data()
     if data.get('last_message_id'):
         await delete_message_safe(bot, message.from_user.id, data['last_message_id'])
