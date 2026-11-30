@@ -17,7 +17,9 @@ from bot.database import (
 from bot.config import ADMIN_ID, MODERATION_CHAT_ID
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
 from bot.categories import OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN, parse_keys, labels
-from bot.handlers.start import send_menu_message, delete_message_safe
+from bot.handlers.start import (
+    send_menu_message, delete_message_safe, _drop_menu_anchor, _drop_menu_media
+)
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -126,6 +128,13 @@ PORTFOLIO_PROMPT_EDIT = (
 PHOTO_PROMPT = "📸 **Теперь отправь свое фото, чтобы тебя могли узнать на ивенте**\n\n"
 
 
+async def _leave_menu(bot: Bot, user_tg_id: int, callback_message_id: int):
+    """Убрать меню-гифку перед входом в форму/экран анкеты."""
+    await _drop_menu_anchor(bot, user_tg_id)
+    await _drop_menu_media(bot, user_tg_id)
+    await delete_message_safe(bot, user_tg_id, callback_message_id)
+
+
 @router.callback_query(F.data == "add_profile")
 async def add_profile_callback(callback: types.CallbackQuery, state: FSMContext):
     user_tg_id = callback.from_user.id
@@ -141,7 +150,7 @@ async def add_profile_callback(callback: types.CallbackQuery, state: FSMContext)
         )
         await callback.answer()
         return
-    await delete_message_safe(callback.bot, user_tg_id, callback.message.message_id)
+    await _leave_menu(callback.bot, user_tg_id, callback.message.message_id)
     msg = await callback.message.answer(
         "📩 **Заполнение анкеты**\n\nВведи **Имя**:",
         parse_mode="Markdown", reply_markup=get_cancel_keyboard()
@@ -163,7 +172,7 @@ async def manage_profile_callback(callback: types.CallbackQuery):
         await send_menu_message(callback.bot, user_tg_id, "❌ У вас нет одобренной анкеты.")
         await callback.answer()
         return
-    await delete_message_safe(callback.bot, user_tg_id, callback.message.message_id)
+    await _leave_menu(callback.bot, user_tg_id, callback.message.message_id)
     await callback.message.answer(
         "⚙️ **Управление анкетой**\n\nВыбери действие:",
         parse_mode="Markdown",
@@ -184,7 +193,7 @@ async def edit_profile_callback(callback: types.CallbackQuery, state: FSMContext
         await callback.answer()
         return
     await state.update_data(profile_id=profile['id'], is_edit=True)
-    await delete_message_safe(callback.bot, user_tg_id, callback.message.message_id)
+    await _leave_menu(callback.bot, user_tg_id, callback.message.message_id)
     msg = await callback.message.answer(
         f"📝 **Редактирование анкеты**\n\n"
         f"Текущее имя: {profile['name']}\n\n"
@@ -204,7 +213,7 @@ async def delete_profile_callback(callback: types.CallbackQuery):
         await send_menu_message(callback.bot, user_tg_id, "❌ У вас нет анкеты.")
         await callback.answer()
         return
-    await delete_message_safe(callback.bot, user_tg_id, callback.message.message_id)
+    await _leave_menu(callback.bot, user_tg_id, callback.message.message_id)
     await callback.message.answer(
         "⚠️ **Удаление анкеты**\n\n"
         "Уверен? Анкета исчезнет из поиска коллаб и из списка гостей.\n\n",
