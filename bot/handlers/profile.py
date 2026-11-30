@@ -94,6 +94,13 @@ def get_works_line(data: dict) -> str:
     return f"\n🎨 Работы: [{safe_text}]({safe_url})"
 
 
+def format_selected(selected: list, mapping: dict) -> str:
+    """Форматирует список выбранных категорий для отображения"""
+    if not selected:
+        return "ничего"
+    return ", ".join([mapping.get(key, key) for key in selected])
+
+
 TG_PROMPT = (
     "📱 **Твой Telegram для связи**\n\n"
     "Введи никнейм в формате **@username**\n\n"
@@ -260,8 +267,12 @@ async def process_name(message: types.Message, state: FSMContext, bot: Bot):
             occ_sel = parse_keys(profile.get('occupations'))
 
     await state.update_data(name=name, occ_sel=occ_sel)
+    
+    selected_text = format_selected(occ_sel, OCCUPATIONS)
     msg = await message.answer(
-        "🎭 **Род деятельности**\n\nВыбери одну или несколько категорий:",
+        f"🎭 **Род деятельности**\n\n"
+        f"Выбери одну или несколько категорий.\n\n"
+        f"**Выбрано:** {selected_text}",
         parse_mode="Markdown",
         reply_markup=get_multiselect_keyboard(OCCUPATIONS, occ_sel, "occ", cancel_cb="cancel_process")
     )
@@ -286,9 +297,13 @@ async def process_occupations(callback: types.CallbackQuery, state: FSMContext):
             if profile:
                 look_sel = parse_keys(profile.get('looking'))
         await state.update_data(occupations=selected, look_sel=look_sel)
+        
+        selected_text = format_selected(look_sel, LOOKING)
         try:
             await callback.message.edit_text(
-                "🔍 **Кого или что ищешь?**\n\nВыбери одну или несколько категорий:",
+                f"🔍 **Кого или что ищешь?**\n\n"
+                f"Выбери одну или несколько категорий.\n\n"
+                f"**Выбрано:** {selected_text}",
                 parse_mode="Markdown",
                 reply_markup=get_multiselect_keyboard(LOOKING, look_sel, "look", cancel_cb="cancel_process")
             )
@@ -304,8 +319,14 @@ async def process_occupations(callback: types.CallbackQuery, state: FSMContext):
         else:
             selected.append(action)
         await state.update_data(occ_sel=selected)
+        
+        selected_text = format_selected(selected, OCCUPATIONS)
         try:
-            await callback.message.edit_reply_markup(
+            await callback.message.edit_text(
+                f"🎭 **Род деятельности**\n\n"
+                f"Выбери одну или несколько категорий.\n\n"
+                f"**Выбрано:** {selected_text}",
+                parse_mode="Markdown",
                 reply_markup=get_multiselect_keyboard(OCCUPATIONS, selected, "occ", cancel_cb="cancel_process")
             )
         except TelegramBadRequest:
@@ -342,8 +363,14 @@ async def process_looking(callback: types.CallbackQuery, state: FSMContext):
         else:
             selected.append(action)
         await state.update_data(look_sel=selected)
+        
+        selected_text = format_selected(selected, LOOKING)
         try:
-            await callback.message.edit_reply_markup(
+            await callback.message.edit_text(
+                f"🔍 **Кого или что ищешь?**\n\n"
+                f"Выбери одну или несколько категорий.\n\n"
+                f"**Выбрано:** {selected_text}",
+                parse_mode="Markdown",
                 reply_markup=get_multiselect_keyboard(LOOKING, selected, "look", cancel_cb="cancel_process")
             )
         except TelegramBadRequest:
