@@ -158,3 +158,36 @@ def get_broadcast_audience_keyboard(count_all, count_approved):
     b.button(text="❌ Отмена", callback_data="broadcast_cancel")
     b.adjust(1)
     return b.as_markup()
+
+
+# ============================================
+# АНОНС ВЕЧЕРИНКИ
+# ============================================
+
+def get_announce_keyboard(is_going=False):
+    """Кнопки под анонсом: меню слева, действие справа."""
+    b = InlineKeyboardBuilder()
+    b.button(text="🏠 Меню", callback_data="announce_menu")
+    b.button(text="✅ Ты идёшь" if is_going else "⚡️ Иду", callback_data="announce_go")
+    b.adjust(2)
+    return b.as_markup()
+
+
+def get_announce_confirm_keyboard(count):
+    b = InlineKeyboardBuilder()
+    b.button(text="❌ Отмена", callback_data="announce_cancel")
+    b.button(text=f"🚀 Отправить ({count})", callback_data="announce_send")
+    b.adjust(2)
+    return b.as_markup()
+
+
+# ============================================
+# ПОЛНОЕ УДАЛЕНИЕ ПОЛЬЗОВАТЕЛЯ
+# ============================================
+
+def get_wipe_confirm_keyboard(target_id):
+    b = InlineKeyboardBuilder()
+    b.button(text="❌ Отмена", callback_data="wipe_cancel")
+    b.button(text="⚠️ Да, стереть", callback_data=f"wipe_confirm:{target_id}")
+    b.adjust(2)
+    return b.as_markup()
