@@ -7,7 +7,7 @@ from aiogram.exceptions import TelegramBadRequest
 from bot.keyboards import (
     get_main_menu_inline, get_consent_keyboard, get_multiselect_keyboard,
     get_card_keyboard, get_back_to_menu_keyboard, get_manage_profile_keyboard,
-    get_refresh_keyboard
+    get_refresh_keyboard, get_announce_keyboard
 )
 from bot.database import (
     get_approved_profiles, get_event_guests, get_profile_by_id, get_profile_by_tg_id,
@@ -21,6 +21,7 @@ from bot.categories import (
     parse_keys, labels
 )
 from bot.settings import is_event_enabled, get_event_label
+from bot.announce_db import get_announce_messages, clear_announce_messages
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -28,9 +29,8 @@ router = Router()
 PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1bAcr5y_Ne3oFTOYPK8TXbOe09e-ZyMJhHrb8fpMug0M/edit?usp=sharing"
 
 EVENT_OFF_ALERT = "🌙 Сейчас нет активной вечеринки. Как только анонсируем новую — кнопки записи и списка гостей вернутся в меню."
+NEED_PROFILE_ALERT = "⚠️ Сначала добавьте анкету и дождитесь одобрения — тогда сможете записаться 😉"
 
-# ✅ Приветствие-памятка. Отправляется ОДИН раз после согласия.
-# Его message_id нигде не сохраняется — значит бот его никогда не удалит.
 WELCOME_TEXT = (
     "🎉 Добро пожаловать в Небесное!\n\n"
     "Это бот творческих вечеринок. Здесь ты записываешься на ивент, "
@@ -73,12 +73,19 @@ async def _guests_count() -> int:
 
 
 async def _delete_guest_list(bot, user_tg_id):
-    """Точное удаление стены гостей по сохранённым ID"""
     ids = await get_user_list_messages(user_tg_id)
     if ids:
         for mid in ids:
             await delete_message_safe(bot, user_tg_id, mid)
         await save_user_list_messages(user_tg_id, [])
+
+
+async def _drop_menu_anchor(bot, user_tg_id):
+    """Удалить старое меню-якорь, чтобы в чате не было двух меню."""
+    last_id = await get_user_last_message(user_tg_id)
+    if last_id and last_id > 0:
+        await delete_message_safe(bot, user_tg_id, last_id)
+        await save_user_message(user_tg_id, None)
 
 
 # ============================================
@@ -188,7 +195,7 @@ async def send_main_menu(message: types.Message, bot: Bot, user_tg_id: int, dele
 
 
 # ============================================
-# СОГЛАСИЕ (оферта) + ПРИВЕТСТВИЕ
+# СОГЛАСИЕ + ПРИВЕТСТВИЕ
 # ============================================
 
 async def show_consent_flow(message: types.Message, bot: Bot):
@@ -223,7 +230,6 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
         await delete_message_safe(bot, user_tg_id, callback.message.message_id)
     await save_user_message(user_tg_id, None)
 
-    # ✅ ID приветствия не сохраняем → оно останется в чате навсегда
     if not already_consented:
         try:
             await bot.send_message(
@@ -256,6 +262,76 @@ async def back_to_menu_callback(callback: types.CallbackQuery, bot: Bot, state: 
 
 
 # ============================================
+# АНОНС: кнопки «Иду» и «Меню»
+# ============================================
+
+@router.callback_query(F.data == "announce_go")
+async def announce_go_callback(callback: types.CallbackQuery, bot: Bot):
+    user_tg_id = callback.from_user.id
+    if not await user_has_consented(user_tg_id):
+        await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
+        return
+    if not is_event_enabled():
+        await callback.answer(EVENT_OFF_ALERT, show_alert=True)
+        return
+
+    profile = await get_profile_by_tg_id(user_tg_id)
+    if not profile or profile['status'] != 'approved':
+        await callback.answer(NEED_PROFILE_ALERT, show_alert=True)
+        return
+
+    label = get_event_label()
+    if profile['is_going_to_event']:
+        await callback.answer(f"Ты уже в списке гостей на {label} ✅", show_alert=True)
+    else:
+        await set_event_going(user_tg_id, True)
+        await callback.answer(f"Принято! Ты в списке гостей на {label} ✅", show_alert=True)
+        logger.info(f"User {user_tg_id} RSVP from announce -> True")
+
+    try:
+        await callback.message.edit_reply_markup(reply_markup=get_announce_keyboard(True))
+    except TelegramBadRequest:
+        pass
+
+    # чтобы не осталось второго меню со старым состоянием кнопки
+    await _delete_guest_list(bot, user_tg_id)
+    await _drop_menu_anchor(bot, user_tg_id)
+
+
+@router.callback_query(F.data == "announce_menu")
+async def announce_menu_callback(callback: types.CallbackQuery, bot: Bot, state: FSMContext):
+    user_tg_id = callback.from_user.id
+    if not await user_has_consented(user_tg_id):
+        await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
+        return
+    await callback.answer()
+
+    data = await state.get_data()
+    if data.get("last_message_id"):
+        await delete_message_safe(bot, user_tg_id, data["last_message_id"])
+    await state.clear()
+
+    # снимаем кнопки со ВСЕХ прошлых анонсов — остаётся только текст
+    announce_ids = await get_announce_messages(user_tg_id)
+    for mid in announce_ids:
+        try:
+            await bot.edit_message_reply_markup(chat_id=user_tg_id, message_id=mid, reply_markup=None)
+        except Exception:
+            pass
+    if announce_ids:
+        await clear_announce_messages(user_tg_id)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+
+    # чистим стену гостей и старое меню → меню будет ровно одно
+    await _delete_guest_list(bot, user_tg_id)
+    await _drop_menu_anchor(bot, user_tg_id)
+    await send_main_menu(callback.message, bot, user_tg_id, delete_old=False)
+
+
+# ============================================
 # ЗАПИСЬ НА ВЕЧЕРИНКУ (RSVP)
 # ============================================
 
@@ -269,10 +345,7 @@ async def _toggle_rsvp(callback: types.CallbackQuery, bot: Bot, from_manage: boo
         return
     profile = await get_profile_by_tg_id(user_tg_id)
     if not profile or profile['status'] != 'approved':
-        await callback.answer(
-            "⚠️ Сначала добавьте анкету и дождитесь одобрения — тогда сможете записаться 😉",
-            show_alert=True
-        )
+        await callback.answer(NEED_PROFILE_ALERT, show_alert=True)
         return
 
     new_state = not bool(profile['is_going_to_event'])
@@ -357,7 +430,7 @@ async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str
 
 
 # ============================================
-# КТО УЖЕ ИДЁТ: стена отдельных сообщений
+# КТО УЖЕ ИДЁТ
 # ============================================
 
 async def _send_guest_wall(bot: Bot, user_tg_id: int, guests: list):
@@ -434,6 +507,22 @@ async def refresh_list_callback(callback: types.CallbackQuery, bot: Bot):
 # КОЛЛАБА: фильтр + карусель
 # ============================================
 
+def _collab_filter_text(selected: list) -> str:
+    """Текст фильтра с интерактивным списком выбранного (без эмодзи)."""
+    chosen = labels(selected, OCCUPATIONS_PLAIN) if selected else "ничего"
+    return (
+        "🤝 **Кого ищем?**\n\n"
+        "Выбери одну или несколько категорий, или покажи всех.\n\n"
+        f"**Выбрано:** {chosen}"
+    )
+
+
+def _collab_filter_keyboard(selected: list):
+    return get_multiselect_keyboard(OCCUPATIONS, selected, "search",
+                                    done_text="🔍 Показать", all_button=True,
+                                    cancel_cb="back_to_menu", cancel_text="🏠 Меню")
+
+
 async def _send_card(bot, user_tg_id, p, idx, total, ctx):
     kb = get_card_keyboard(ctx, p)
     msg = await _send_profile_message(bot, user_tg_id, p, _card_caption(p, idx, total), kb)
@@ -471,11 +560,8 @@ async def collab_search_callback(callback: types.CallbackQuery, state: FSMContex
     await state.update_data(search_sel=[])
     try:
         await callback.message.edit_text(
-            "🤝 **Кого ищем?**\n\nВыбери одну или несколько категорий, или покажи всех:",
-            parse_mode="Markdown",
-            reply_markup=get_multiselect_keyboard(OCCUPATIONS, [], "search",
-                                                  done_text="🔍 Показать", all_button=True,
-                                                  cancel_cb="back_to_menu", cancel_text="🏠 Меню")
+            _collab_filter_text([]), parse_mode="Markdown",
+            reply_markup=_collab_filter_keyboard([])
         )
     except TelegramBadRequest:
         pass
@@ -505,10 +591,9 @@ async def search_select_callback(callback: types.CallbackQuery, bot: Bot, state:
             selected.append(action)
         await state.update_data(search_sel=selected)
         try:
-            await callback.message.edit_reply_markup(
-                reply_markup=get_multiselect_keyboard(OCCUPATIONS, selected, "search",
-                                                      done_text="🔍 Показать", all_button=True,
-                                                      cancel_cb="back_to_menu", cancel_text="🏠 Меню")
+            await callback.message.edit_text(
+                _collab_filter_text(selected), parse_mode="Markdown",
+                reply_markup=_collab_filter_keyboard(selected)
             )
         except TelegramBadRequest:
             pass
