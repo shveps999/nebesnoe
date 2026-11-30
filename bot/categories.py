@@ -23,6 +23,7 @@ LOOKING = {
     "collab": "🤝 Коллаборация",
     "music": "🎶 Создание музыки",
     "visual": "🖼 Создание визуала",
+    "project": "🚀 Создание проекта",
     "venue": "🏛 Площадка",
     "organizer": "📋 Организатор",
     "techhelp": "🛠 Тех. помощь",
@@ -31,7 +32,6 @@ LOOKING = {
 
 
 def parse_keys(raw):
-    """JSON-строка из БД -> список валидных ключей"""
     if not raw:
         return []
     try:
@@ -42,5 +42,4 @@ def parse_keys(raw):
 
 
 def labels(keys, mapping):
-    """Ключи -> строка с эмодзи-названиями через запятую"""
     return ", ".join(mapping[k] for k in keys if k in mapping)
