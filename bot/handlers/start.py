@@ -18,17 +18,19 @@ from bot.database import (
 from bot.config import ADMIN_ID
 from bot.categories import (
     OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN,
-    EVENT_LABEL, parse_keys, labels
+    parse_keys, labels
 )
+from bot.settings import is_event_enabled, get_event_label
 
 logger = logging.getLogger(__name__)
 router = Router()
 
 PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1bAcr5y_Ne3oFTOYPK8TXbOe09e-ZyMJhHrb8fpMug0M/edit?usp=sharing"
 
+EVENT_OFF_ALERT = "🌙 Сейчас нет активной вечеринки. Как только анонсируем новую — кнопки записи и списка гостей вернутся в меню."
+
 # ✅ Приветствие-памятка. Отправляется ОДИН раз после согласия.
-# Его message_id нигде не сохраняется — значит бот его никогда не удалит,
-# и оно всегда остаётся в чате выше меню.
+# Его message_id нигде не сохраняется — значит бот его никогда не удалит.
 WELCOME_TEXT = (
     "🎉 Добро пожаловать в Небесное!\n\n"
     "Это бот творческих вечеринок. Здесь ты записываешься на ивент, "
@@ -80,17 +82,48 @@ async def _delete_guest_list(bot, user_tg_id):
 
 
 # ============================================
-# ТЕКСТ ГЛАВНОГО МЕНЮ (объясняет, что делать)
+# ТЕКСТ ГЛАВНОГО МЕНЮ
 # ============================================
 
 def build_menu_text(profile, guests_count: int, user_tg_id: int = None) -> str:
     has_profile = bool(profile and profile['status'] == 'approved')
+    pending = bool(profile and profile['status'] == 'pending')
+    event_on = is_event_enabled()
+    label = get_event_label()
+
+    if not event_on:
+        if has_profile:
+            return (
+                "🏠 **Главное меню**\n\n"
+                "🌙 Сейчас между вечеринками — записи нет.\n\n"
+                "Ищи людей для коллаба и держи анкету актуальной.\n"
+                "Как только объявим новую дату — кнопка записи появится здесь."
+            )
+        if pending:
+            return (
+                "🏠 **Главное меню**\n\n"
+                "⏳ Анкета на модерации — организатор скоро её посмотрит.\n\n"
+                "🌙 Вечеринка пока не объявлена. После одобрения анкеты "
+                "откроется поиск людей для коллаба."
+            )
+        if user_tg_id is not None and user_tg_id == ADMIN_ID:
+            return (
+                "🏠 **Главное меню**\n\n"
+                "🌙 Ивент выключен: в меню только коллабы и анкеты.\n"
+                "Включить: /event\\_on · дата: /set\\_date"
+            )
+        return (
+            "🏠 **Главное меню**\n\n"
+            "🌙 Сейчас между вечеринками.\n\n"
+            "💡 Заполни анкету — она откроет поиск людей для коллаба, "
+            "а когда объявим вечеринку, сможешь записаться."
+        )
 
     if has_profile:
         if profile['is_going_to_event']:
-            status = f"✅ Ты в списке гостей на {EVENT_LABEL}"
+            status = f"✅ Ты в списке гостей на {label}"
         else:
-            status = f"Ты пока не записан на вечеринку {EVENT_LABEL}"
+            status = f"Ты пока не записан на вечеринку {label}"
         people = f"👥 Уже идёт: {guests_count}" if guests_count else "👥 Пока никто не записался"
         return (
             f"🏠 **Главное меню**\n\n"
@@ -99,7 +132,7 @@ def build_menu_text(profile, guests_count: int, user_tg_id: int = None) -> str:
             f"Выбери, что сделать дальше 👇"
         )
 
-    if profile and profile['status'] == 'pending':
+    if pending:
         return (
             "🏠 **Главное меню**\n\n"
             "⏳ Анкета на модерации — организатор скоро её посмотрит.\n\n"
@@ -122,7 +155,7 @@ def build_menu_text(profile, guests_count: int, user_tg_id: int = None) -> str:
 
 
 # ============================================
-# ЕДИНОЕ МЕНЮ: все сообщения с кнопками меню — только через эту функцию
+# ЕДИНОЕ МЕНЮ
 # ============================================
 
 async def send_menu_message(bot: Bot, user_tg_id: int, text: str,
@@ -130,7 +163,8 @@ async def send_menu_message(bot: Bot, user_tg_id: int, text: str,
     profile = await get_profile_by_tg_id(user_tg_id)
     has_profile = bool(profile and profile['status'] == 'approved')
     is_going = bool(profile['is_going_to_event']) if has_profile else False
-    guests_count = await _guests_count()
+    event_on = is_event_enabled()
+    guests_count = await _guests_count() if event_on else 0
 
     if delete_old:
         await _delete_guest_list(bot, user_tg_id)
@@ -140,7 +174,7 @@ async def send_menu_message(bot: Bot, user_tg_id: int, text: str,
 
     msg = await bot.send_message(
         chat_id=user_tg_id, text=text, parse_mode=parse_mode,
-        reply_markup=get_main_menu_inline(has_profile, is_going, guests_count)
+        reply_markup=get_main_menu_inline(has_profile, is_going, guests_count, event_on)
     )
     await save_user_message(user_tg_id, msg.message_id)
     return msg
@@ -148,7 +182,7 @@ async def send_menu_message(bot: Bot, user_tg_id: int, text: str,
 
 async def send_main_menu(message: types.Message, bot: Bot, user_tg_id: int, delete_old: bool = True):
     profile = await get_profile_by_tg_id(user_tg_id)
-    guests_count = await _guests_count()
+    guests_count = await _guests_count() if is_event_enabled() else 0
     text = build_menu_text(profile, guests_count, user_tg_id)
     return await send_menu_message(bot, user_tg_id, text, delete_old=delete_old)
 
@@ -182,7 +216,6 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
     await save_user_consent(user_tg_id)
     await callback.answer()
 
-    # Удаляем ТОЛЬКО экран с офертой
     saved_id = await get_user_last_message(user_tg_id)
     if saved_id and saved_id < 0:
         await delete_message_safe(bot, user_tg_id, abs(saved_id))
@@ -190,7 +223,7 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
         await delete_message_safe(bot, user_tg_id, callback.message.message_id)
     await save_user_message(user_tg_id, None)
 
-    # ✅ Приветствие-памятка: ID не сохраняем → оно останется в чате навсегда
+    # ✅ ID приветствия не сохраняем → оно останется в чате навсегда
     if not already_consented:
         try:
             await bot.send_message(
@@ -231,6 +264,9 @@ async def _toggle_rsvp(callback: types.CallbackQuery, bot: Bot, from_manage: boo
     if not await user_has_consented(user_tg_id):
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
         return
+    if not is_event_enabled():
+        await callback.answer(EVENT_OFF_ALERT, show_alert=True)
+        return
     profile = await get_profile_by_tg_id(user_tg_id)
     if not profile or profile['status'] != 'approved':
         await callback.answer(
@@ -256,12 +292,12 @@ async def _toggle_rsvp(callback: types.CallbackQuery, bot: Bot, from_manage: boo
         try:
             await callback.message.edit_text(
                 text, parse_mode="Markdown",
-                reply_markup=get_main_menu_inline(True, new_state, guests_count)
+                reply_markup=get_main_menu_inline(True, new_state, guests_count, True)
             )
         except TelegramBadRequest:
             try:
                 await callback.message.edit_reply_markup(
-                    reply_markup=get_main_menu_inline(True, new_state, guests_count)
+                    reply_markup=get_main_menu_inline(True, new_state, guests_count, True)
                 )
             except TelegramBadRequest:
                 pass
@@ -284,7 +320,7 @@ async def rsvp_manage_callback(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# КАРТОЧКИ: отправка и подпись
+# КАРТОЧКИ
 # ============================================
 
 def _card_caption(p, idx, total, word="Анкета"):
@@ -303,7 +339,6 @@ def _card_caption(p, idx, total, word="Анкета"):
 
 
 async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str, kb=None):
-    """Фото по кэшу file_id; протух — по URL и обновить кэш; нет фото — текст"""
     fid = p.get('photo_file_id')
     if p.get('photo_url'):
         if fid:
@@ -350,6 +385,9 @@ async def guest_list_callback(callback: types.CallbackQuery, bot: Bot):
     if not await user_has_consented(user_tg_id):
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
         return
+    if not is_event_enabled():
+        await callback.answer(EVENT_OFF_ALERT, show_alert=True)
+        return
     if not await _can_view(user_tg_id):
         await callback.answer("⚠️ Сначала добавьте анкету, чтобы посмотреть, кто идёт 😉", show_alert=True)
         return
@@ -358,7 +396,7 @@ async def guest_list_callback(callback: types.CallbackQuery, bot: Bot):
     if not guests:
         try:
             await callback.message.edit_text(
-                f"Пока никто не записался на вечеринку {EVENT_LABEL} 😴\n\n"
+                f"Пока никто не записался на вечеринку {get_event_label()} 😴\n\n"
                 f"Будь первым — жми «🎟 Записаться на вечеринку» в меню!",
                 parse_mode=None, reply_markup=get_back_to_menu_keyboard()
             )
@@ -374,6 +412,12 @@ async def refresh_list_callback(callback: types.CallbackQuery, bot: Bot):
     if not await user_has_consented(user_tg_id):
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
         return
+    if not is_event_enabled():
+        await callback.answer(EVENT_OFF_ALERT, show_alert=True)
+        await _delete_guest_list(bot, user_tg_id)
+        await delete_message_safe(bot, user_tg_id, callback.message.message_id)
+        await send_main_menu(callback.message, bot, user_tg_id, delete_old=False)
+        return
     await callback.answer("Список обновлён! 🔄")
     await _delete_guest_list(bot, user_tg_id)
     await delete_message_safe(bot, user_tg_id, callback.message.message_id)
@@ -382,7 +426,7 @@ async def refresh_list_callback(callback: types.CallbackQuery, bot: Bot):
         await _send_guest_wall(bot, user_tg_id, guests)
     else:
         await send_menu_message(bot, user_tg_id,
-                                f"Пока никто не записался на вечеринку {EVENT_LABEL} 😴",
+                                f"Пока никто не записался на вечеринку {get_event_label()} 😴",
                                 parse_mode=None)
 
 
