@@ -1,97 +1,134 @@
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram.types import InlineKeyboardButton
+from bot.categories import EVENT_LABEL
 
-def get_main_menu_inline(has_profile=False):
-    """Главное меню - инлайн кнопки"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="🪽 Список участников", callback_data="view_participants")
-    builder.button(text="🔖 Добавить анкету", callback_data="add_profile")
-    
+
+def get_main_menu_inline(has_profile=False, is_going=False):
+    b = InlineKeyboardBuilder()
+    if is_going:
+        b.button(text=f"✅ Иду {EVENT_LABEL} · отменить", callback_data="rsvp_toggle")
+    else:
+        b.button(text=f"⚡️ Иду на ивент {EVENT_LABEL}", callback_data="rsvp_toggle")
+    b.button(text=f"🎉 Гости вечеринки {EVENT_LABEL}", callback_data="guest_list")
+    b.button(text="🤝 Найти коллабу", callback_data="collab_search")
+    b.button(text="🔖 Добавить анкету", callback_data="add_profile")
     if has_profile:
-        builder.button(text="🗝 Управление анкетой", callback_data="manage_profile")
-    
-    builder.adjust(1)
-    return builder.as_markup()
+        b.button(text="🗝 Управление анкетой", callback_data="manage_profile")
+    b.adjust(1)
+    return b.as_markup()
 
-def get_manage_profile_keyboard():
-    """Кнопки управления анкетой"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="📝 Редактировать", callback_data="edit_profile")
-    builder.button(text="🗑️ Удалить анкету", callback_data="delete_profile")
-    builder.button(text="🏠 В главное меню", callback_data="back_to_menu")
-    builder.adjust(1)
-    return builder.as_markup()
 
-def get_refresh_keyboard():
-    """Кнопка обновления списка"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="🔄 Обновить", callback_data="refresh_list")
-    builder.button(text="🏠 В меню", callback_data="back_to_menu")
-    builder.adjust(2)
-    return builder.as_markup()
+def get_manage_profile_keyboard(is_going=False):
+    b = InlineKeyboardBuilder()
+    b.button(text="📝 Редактировать", callback_data="edit_profile")
+    if is_going:
+        b.button(text=f"❌ Отменить запись {EVENT_LABEL}", callback_data="rsvp_manage")
+    else:
+        b.button(text=f"✅ Я иду {EVENT_LABEL}", callback_data="rsvp_manage")
+    b.button(text="🗑 Удалить анкету", callback_data="delete_profile")
+    b.button(text="🏠 В главное меню", callback_data="back_to_menu")
+    b.adjust(1)
+    return b.as_markup()
 
-def get_moderation_keyboard(profile_id):
-    """Кнопки модерации для админа"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="✅ Одобрить", callback_data=f"admin_approve_{profile_id}")
-    builder.button(text="✏️ Запросить изменения", callback_data=f"admin_edit_{profile_id}")
-    builder.adjust(2)
-    return builder.as_markup()
 
-def get_cancel_keyboard():
-    """Кнопка отмены заполнения анкеты"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="Отмена", callback_data="cancel_process")
-    return builder.as_markup()
+def get_multiselect_keyboard(mapping, selected, prefix, done_text="✅ Готово",
+                             all_button=False, cancel_cb=None):
+    """Множественный выбор: ✅ справа от выбранных категорий"""
+    b = InlineKeyboardBuilder()
+    for key, label in mapping.items():
+        mark = " ✅" if key in selected else ""
+        b.button(text=label + mark, callback_data=f"{prefix}:{key}")
+    b.adjust(1)
+    if all_button:
+        b.row(InlineKeyboardButton(text="🌟 Показать всех", callback_data=f"{prefix}:all"))
+    b.row(InlineKeyboardButton(text=done_text, callback_data=f"{prefix}:done"))
+    if cancel_cb:
+        b.row(InlineKeyboardButton(text="❌ Отмена", callback_data=cancel_cb))
+    return b.as_markup()
 
-def get_back_to_menu_keyboard():
-    """Кнопка возврата в меню"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="🏠 В главное меню", callback_data="back_to_menu")
-    return builder.as_markup()
 
-def get_clear_all_confirm_keyboard():
-    """Кнопки подтверждения очистки всех анкет"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="⚠️ Да, удалить все", callback_data="clear_all_confirm")
-    builder.button(text="❌ Отмена", callback_data="clear_all_cancel")
-    builder.adjust(2)
-    return builder.as_markup()
+def get_card_keyboard(ctx, profile):
+    """Карусель: ◀️ 🏠 ▶️ + кнопки связи"""
+    b = InlineKeyboardBuilder()
+    b.row(
+        InlineKeyboardButton(text="◀️", callback_data=f"{ctx}:prev"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data=f"{ctx}:menu"),
+        InlineKeyboardButton(text="▶️", callback_data=f"{ctx}:next"),
+    )
+    extra = []
+    username = profile.get("tg_username")
+    if username:
+        extra.append(InlineKeyboardButton(text="💬 Написать", url=f"https://t.me/{username.lstrip('@')}"))
+    portfolio = profile.get("portfolio_url")
+    if portfolio:
+        extra.append(InlineKeyboardButton(text="🎨 Работы", url=portfolio))
+    if extra:
+        b.row(*extra)
+    return b.as_markup()
 
-def get_admin_keyboard():
-    """Админ-панель с кнопками управления"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="🗑️ Удалить все анкеты", callback_data="clear_all")
-    builder.button(text="📊 Статистика", callback_data="admin_stats")
-    builder.adjust(2)
-    return builder.as_markup()
-
-def get_confirm_delete_keyboard():
-    """Подтверждение удаления своей анкеты"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="⚠️ Да, удалить", callback_data="delete_profile_confirm")
-    builder.button(text="❌ Отмена", callback_data="manage_profile")
-    builder.adjust(2)
-    return builder.as_markup()
-
-def get_broadcast_cancel_keyboard():
-    """Кнопка отмены рассылки"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="❌ Отменить рассылку", callback_data="broadcast_cancel")
-    return builder.as_markup()
-
-def get_broadcast_confirm_keyboard():
-    """Кнопки подтверждения рассылки"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="✅ Отправить всем", callback_data="broadcast_confirm")
-    builder.button(text="✅ Только с анкетой", callback_data="broadcast_approved_only")
-    builder.button(text="❌ Отмена", callback_data="broadcast_cancel")
-    builder.adjust(1)
-    return builder.as_markup()
 
 def get_consent_keyboard():
-    """Кнопка согласия на обработку данных"""
-    builder = InlineKeyboardBuilder()
-    builder.button(text="☑️ Согласен", callback_data="consent_agree")
-    builder.adjust(1)
-    return builder.as_markup()
+    b = InlineKeyboardBuilder()
+    b.button(text="☑️ Согласен", callback_data="consent_agree")
+    b.adjust(1)
+    return b.as_markup()
+
+
+def get_cancel_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="Отмена", callback_data="cancel_process")
+    return b.as_markup()
+
+
+def get_back_to_menu_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="🏠 В главное меню", callback_data="back_to_menu")
+    return b.as_markup()
+
+
+def get_confirm_delete_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="⚠️ Да, удалить", callback_data="delete_profile_confirm")
+    b.button(text="❌ Отмена", callback_data="manage_profile")
+    b.adjust(2)
+    return b.as_markup()
+
+
+def get_moderation_keyboard(profile_id):
+    b = InlineKeyboardBuilder()
+    b.button(text="✅ Одобрить", callback_data=f"admin_approve_{profile_id}")
+    b.button(text="✏️ Запросить изменения", callback_data=f"admin_edit_{profile_id}")
+    b.adjust(2)
+    return b.as_markup()
+
+
+def get_clear_all_confirm_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="⚠️ Да, удалить все", callback_data="clear_all_confirm")
+    b.button(text="❌ Отмена", callback_data="clear_all_cancel")
+    b.adjust(2)
+    return b.as_markup()
+
+
+def get_update_list_confirm_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="⚠️ Да, очистить гостей", callback_data="update_list_confirm")
+    b.button(text="❌ Отмена", callback_data="update_list_cancel")
+    b.adjust(2)
+    return b.as_markup()
+
+
+def get_broadcast_cancel_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="❌ Отменить рассылку", callback_data="broadcast_cancel")
+    return b.as_markup()
+
+
+def get_broadcast_audience_keyboard(count_all, count_approved):
+    b = InlineKeyboardBuilder()
+    b.button(text=f"👥 Всем ({count_all})", callback_data="broadcast_all")
+    b.button(text=f"📋 Только с анкетой ({count_approved})", callback_data="broadcast_approved_only")
+    b.button(text="🎯 По категориям", callback_data="broadcast_cats")
+    b.button(text="❌ Отмена", callback_data="broadcast_cancel")
+    b.adjust(1)
+    return b.as_markup()
