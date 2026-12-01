@@ -18,7 +18,7 @@ def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, even
         if is_going:
             b.button(text="⭐️ Я иду · отменить запись", callback_data="rsvp_toggle")
         else:
-            b.button(text=f"⚡️ Записаться на вечеринку {label}", callback_data="rsvp_toggle")
+            b.button(text=f"⚡️ Записаться в список гостей вечеринки {label}", callback_data="rsvp_toggle")
 
         guests_text = f"👁 Кто будет на вечеринке {label}"
         if guests_count:
@@ -44,7 +44,7 @@ def get_manage_profile_keyboard(is_going=False):
         if is_going:
             b.button(text="❌ Отменить запись на вечеринку", callback_data="rsvp_manage")
         else:
-            b.button(text=f"⚡️ Записаться на вечеринку {label}", callback_data="rsvp_manage")
+            b.button(text=f"⚡️ Записаться в список гостей вечеринки {label}", callback_data="rsvp_manage")
     b.button(text="🗑 Удалить анкету", callback_data="delete_profile")
     b.button(text="💌 В главное меню", callback_data="back_to_menu")
     b.adjust(1)
