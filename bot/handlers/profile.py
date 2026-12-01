@@ -302,7 +302,7 @@ async def process_occupations(callback: types.CallbackQuery, state: FSMContext):
 
     if action == "done":
         if not selected:
-            await callback.answer("Выбери хотя бы одну категорию ✅", show_alert=True)
+            await callback.answer("Выбери хотя бы одну категорию ⭐️", show_alert=True)
             return
         look_sel = []
         if is_edit:
@@ -356,7 +356,7 @@ async def process_looking(callback: types.CallbackQuery, state: FSMContext):
 
     if action == "done":
         if not selected:
-            await callback.answer("Выбери хотя бы одну категорию ✅", show_alert=True)
+            await callback.answer("Выбери хотя бы одну категорию ⭐️", show_alert=True)
             return
         await state.update_data(looking=selected)
         try:
@@ -512,7 +512,7 @@ async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
         sent = await notify_moderation(bot, message.from_user.id, data, photo_url, profile_id, is_edit=True)
         if sent:
             await send_menu_message(bot, message.from_user.id,
-                                    "**☑️ Мы получили все данные и скоро опубликуем их в общем списке гостей**\n\n")
+                                    "**☑️ Мы получили все данные и скоро опубликуем их в общем списке сообщества**\n\n")
             logger.info(f"Profile {profile_id} edit submitted by user {message.from_user.id}")
         else:
             await update_profile_status(profile_id, 'approved')
