@@ -240,7 +240,7 @@ async def send_main_menu(message: types.Message, bot: Bot, user_tg_id: int, dele
 async def show_consent_flow(message: types.Message, bot: Bot):
     tg_id = message.from_user.id
     consent_text = (
-        "👋 <b>Привет! Сейчас покажем как все работает\n\n"
+        "👋 <b>Привет! Сейчас покажем как все работает</b>\n\n"
         "Перед началом нужно твоё согласие на обработку персональных данных:\n\n"
         "🔹 Собираем: имя, род деятельности, кого ищешь, фото, ник в тг, "
         "ссылку на работы (по желанию)\n"
@@ -248,10 +248,20 @@ async def show_consent_flow(message: types.Message, bot: Bot):
         "Нажимая «Согласен», ты принимаешь условия "
         f'<a href="{PRIVACY_POLICY_URL}">Политики обработки персональных данных</a>.'
     )
-    consent_msg = await message.answer(
-        consent_text, parse_mode="HTML", disable_web_page_preview=True,
-        reply_markup=get_consent_keyboard()
-    )
+    try:
+        consent_msg = await message.answer(
+            consent_text, parse_mode="HTML", disable_web_page_preview=True,
+            reply_markup=get_consent_keyboard()
+        )
+    except TelegramBadRequest as e:
+        # страховка: сломанная разметка не должна убивать /start
+        logger.error(f"Оферта: HTML не распарсился, отправляю без разметки: {e}")
+        plain = re.sub(r"<[^>]+>", "", consent_text)
+        plain += f"\n\n{PRIVACY_POLICY_URL}"
+        consent_msg = await message.answer(
+            plain, parse_mode=None, disable_web_page_preview=True,
+            reply_markup=get_consent_keyboard()
+        )
     await save_user_message(tg_id, -consent_msg.message_id)
     logger.info(f"Shown consent flow to user {tg_id}")
 
