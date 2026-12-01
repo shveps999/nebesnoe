@@ -16,7 +16,7 @@ def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, even
 
     if event_enabled:
         if is_going:
-            b.button(text="✅ Я иду · отменить запись", callback_data="rsvp_toggle")
+            b.button(text="⭐️ Я иду · отменить запись", callback_data="rsvp_toggle")
         else:
             b.button(text=f"⚡️ Записаться на вечеринку {label}", callback_data="rsvp_toggle")
 
@@ -46,12 +46,12 @@ def get_manage_profile_keyboard(is_going=False):
         else:
             b.button(text=f"⚡️ Записаться на вечеринку {label}", callback_data="rsvp_manage")
     b.button(text="🗑 Удалить анкету", callback_data="delete_profile")
-    b.button(text="🏠 В главное меню", callback_data="back_to_menu")
+    b.button(text="💌 В главное меню", callback_data="back_to_menu")
     b.adjust(1)
     return b.as_markup()
 
 
-def get_multiselect_keyboard(mapping, selected, prefix, done_text="✅ Готово",
+def get_multiselect_keyboard(mapping, selected, prefix, done_text="⭐️ Готово",
                              all_button=False, cancel_cb=None, cancel_text="❌ Отмена"):
     """Категории: 2 столбца, подписи прижаты влево, галочки по правому краю.
     Ширины добираются невидимыми символами автоматически (bot.categories).
@@ -76,7 +76,7 @@ def get_card_keyboard(ctx, profile):
     b = InlineKeyboardBuilder()
     b.row(
         InlineKeyboardButton(text="◀️", callback_data=f"{ctx}:prev"),
-        InlineKeyboardButton(text="🏠 Меню", callback_data=f"{ctx}:menu"),
+        InlineKeyboardButton(text="💌 Меню", callback_data=f"{ctx}:menu"),
         InlineKeyboardButton(text="▶️", callback_data=f"{ctx}:next"),
     )
     extra = []
@@ -94,7 +94,7 @@ def get_card_keyboard(ctx, profile):
 def get_refresh_keyboard():
     b = InlineKeyboardBuilder()
     b.button(text="🔄 Обновить", callback_data="refresh_list")
-    b.button(text="🏠 В меню", callback_data="back_to_menu")
+    b.button(text="💌 В меню", callback_data="back_to_menu")
     b.adjust(2)
     return b.as_markup()
 
@@ -173,8 +173,8 @@ def get_broadcast_audience_keyboard(count_all, count_approved):
 def get_announce_keyboard(is_going=False):
     """Кнопки под анонсом: меню слева, действие справа."""
     b = InlineKeyboardBuilder()
-    b.button(text="🏠 Меню", callback_data="announce_menu")
-    b.button(text="✅ Ты идёшь" if is_going else "⚡️ Иду", callback_data="announce_go")
+    b.button(text="💌 Меню", callback_data="announce_menu")
+    b.button(text="⭐️ Ты идёшь" if is_going else "⚡️ Иду", callback_data="announce_go")
     b.adjust(2)
     return b.as_markup()
 
