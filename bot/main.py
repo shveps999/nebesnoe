@@ -7,6 +7,7 @@ from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
 from bot.config import BOT_TOKEN, ADMIN_ID
 from bot.database import init_db, user_has_consented
+from bot.announce_db import get_expired_announces, remove_announce_message
 from bot.handlers import start, profile, admin, admin_photo, admin_stats
 from bot.handlers.start import send_main_menu, show_consent_flow
 from bot.keyboards import get_main_menu_inline
@@ -39,6 +40,39 @@ aiogram_logger.propagate = True
 
 root_logger.info("=== БОТ ЗАПУЩЕН ===")
 
+# Как часто проверять истёкшие анонсы (секунды)
+ANNOUNCE_SWEEP_INTERVAL = 600
+
+
+async def _sweep_expired_announces(bot: Bot) -> int:
+    """Удалить анонсы, у которых прошли сутки после нажатия кнопки."""
+    expired = await get_expired_announces()
+    for tg_id, mid in expired:
+        try:
+            await bot.delete_message(chat_id=tg_id, message_id=mid)
+        except Exception:
+            # сообщение старше 48 ч Telegram удалить не даст — снимаем хотя бы кнопки
+            try:
+                await bot.edit_message_reply_markup(chat_id=tg_id, message_id=mid, reply_markup=None)
+            except Exception:
+                pass
+        await remove_announce_message(tg_id, mid)
+        await asyncio.sleep(0.03)
+    return len(expired)
+
+
+async def announce_sweeper(bot: Bot):
+    """Фоновая задача: раз в 10 минут чистит истёкшие анонсы."""
+    while True:
+        await asyncio.sleep(ANNOUNCE_SWEEP_INTERVAL)
+        try:
+            n = await _sweep_expired_announces(bot)
+            if n:
+                root_logger.info(f"Announce sweeper: удалено истёкших анонсов: {n}")
+        except Exception as e:
+            root_logger.warning(f"Announce sweeper: {e}")
+
+
 async def main():
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
@@ -67,8 +101,12 @@ async def main():
             await send_main_menu(message, bot, user_tg_id)
         root_logger.info(f"User {user_tg_id} pressed /start")
 
+    sweeper_task = asyncio.create_task(announce_sweeper(bot))
     root_logger.info("Бот запущен и готов к работе...")
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        sweeper_task.cancel()
 
 if __name__ == "__main__":
     try:
