@@ -1,5 +1,4 @@
 import asyncio
-import csv
 import io
 import logging
 from datetime import datetime
@@ -764,16 +763,14 @@ async def update_list_cancel(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# /export — таблица ВСЕХ пользователей бота
+# /export — Excel-таблица ВСЕХ пользователей бота
 # ============================================
 
-def _fmt_dt(value) -> str:
-    """datetime из MySQL -> 'ДД.ММ.ГГГГ ЧЧ:ММ'."""
-    if not value:
-        return ""
-    if isinstance(value, str):
-        return value
-    return value.strftime("%d.%m.%Y %H:%M")
+DASH = "—"
+
+EXPORT_HEADERS = ["Имя", "Род деятельности", "Кого ищет",
+                  "Дата публикации анкеты", "Имя пользователя в Telegram",
+                  "ID в Telegram", "Статус анкеты"]
 
 
 def _latest_profiles(profiles: list) -> dict:
@@ -786,17 +783,27 @@ def _latest_profiles(profiles: list) -> dict:
     return latest
 
 
-def _build_users_csv(profiles: list, consented: list) -> bytes:
-    """Таблица ВСЕХ пользователей бота: одна строка на человека.
+async def _tg_identity(bot: Bot, tg_id: int):
+    """Имя и @username из Telegram — для тех, у кого нет анкеты или не указан ник."""
+    try:
+        chat = await bot.get_chat(chat_id=tg_id)
+    except Exception as e:
+        logger.warning(f"export: get_chat {tg_id}: {e}")
+        return "", ""
+    name = " ".join(x for x in (getattr(chat, 'first_name', None),
+                                getattr(chat, 'last_name', None)) if x)
+    uname = getattr(chat, 'username', None)
+    return name, ("@" + uname if uname else "")
 
-    Порядок: опубликованные (по дате публикации), затем на модерации,
-    затем без анкеты. Формат: табуляция + UTF-16 с BOM — Excel и Google
-    Таблицы в любой локали открывают кириллицу без кракозябр.
-    """
+
+async def _collect_export_rows(bot: Bot) -> list:
+    """Строки таблицы: опубликованные → на модерации → без анкеты."""
+    profiles = await get_all_profiles_full()
+    consented = await get_all_consented()
     latest = _latest_profiles(profiles)
     consent_map = {c['tg_id']: c.get('consented_at') for c in consented}
 
-    rows = []
+    prepared = []
     for tg_id in set(latest) | set(consent_map):
         p = latest.get(tg_id)
         if p and p.get('status') == 'approved':
@@ -807,54 +814,120 @@ def _build_users_csv(profiles: list, consented: list) -> bytes:
             status, group = 'без анкеты', 2
         when = (p.get('published_at') or p.get('created_at')) if p else None
         when = when or consent_map.get(tg_id) or datetime.min
-        rows.append((group, when, tg_id, p, status))
+        prepared.append((group, when, tg_id, p, status))
+    prepared.sort(key=lambda r: (r[0], r[1], r[2]))
 
-    rows.sort(key=lambda r: (r[0], r[1], r[2]))
-
-    buf = io.StringIO()
-    writer = csv.writer(buf, delimiter='\t')
-    writer.writerow(["Имя", "Род деятельности", "Кого ищет",
-                     "Дата публикации анкеты", "Имя пользователя в Telegram",
-                     "ID в Telegram", "Статус анкеты"])
-    for _group, _when, tg_id, p, status in rows:
-        writer.writerow([
-            p['name'] if p else "",
-            labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN) if p else "",
-            labels(parse_keys(p.get('looking')), LOOKING_PLAIN) if p else "",
-            _fmt_dt(p.get('published_at')) if p else "",
-            (p.get('tg_username') or "") if p else "",
+    rows = []
+    for _group, _when, tg_id, p, status in prepared:
+        name = (p.get('name') or "") if p else ""
+        username = (p.get('tg_username') or "") if p else ""
+        if not name or not username:
+            tg_name, tg_uname = await _tg_identity(bot, tg_id)
+            name = name or tg_name
+            username = username or tg_uname
+            await asyncio.sleep(0.03)
+        occ = labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN) if p else ""
+        look = labels(parse_keys(p.get('looking')), LOOKING_PLAIN) if p else ""
+        rows.append([
+            name or DASH,
+            occ or DASH,
+            look or DASH,
+            (p.get('published_at') if p else None) or DASH,
+            username or DASH,
             str(tg_id),
             status,
         ])
-    return buf.getvalue().encode('utf-16')
+    return rows
+
+
+def _build_users_xlsx(rows: list) -> bytes:
+    """Готовый .xlsx: закреплённая шапка, автофильтр, ширины, даты как даты."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Участники"
+    ws.append(EXPORT_HEADERS)
+    for row in rows:
+        ws.append(row)
+
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill(fill_type="solid", fgColor="4F6BED")
+        cell.alignment = Alignment(vertical="center")
+    ws.row_dimensions[1].height = 22
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            # имя, начинающееся с '=', не должно превратиться в формулу
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+        row[3].number_format = "DD.MM.YYYY HH:MM"
+
+    for idx, column in enumerate(ws.iter_cols(), start=1):
+        width = max((len(str(c.value)) for c in column if c.value is not None), default=10)
+        ws.column_dimensions[get_column_letter(idx)].width = min(60, max(12, width + 3))
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 @router.message(Command("export"), F.from_user.id == ADMIN_ID)
 async def cmd_export(message: types.Message, bot: Bot):
-    profiles = await get_all_profiles_full()
-    consented = await get_all_consented()
-    data = _build_users_csv(profiles, consented)
+    try:
+        import openpyxl  # noqa: F401
+    except ImportError:
+        await message.answer(
+            "❌ Для выгрузки нужна библиотека openpyxl.\n\n"
+            "На сервере:\n"
+            "cd /opt/nebesnoe\n"
+            "venv/bin/pip install openpyxl\n"
+            "systemctl restart nebesnoe",
+            parse_mode=None
+        )
+        return
 
-    latest = _latest_profiles(profiles)
-    total = len(set(latest) | {c['tg_id'] for c in consented})
-    approved = sum(1 for p in latest.values() if p.get('status') == 'approved')
-    pending = len(latest) - approved
-    without = total - len(latest)
+    progress = await message.answer("⏳ Собираю таблицу...", parse_mode=None)
+    try:
+        rows = await _collect_export_rows(bot)
+        data = _build_users_xlsx(rows)
+    except Exception as e:
+        logger.error(f"export: {e}", exc_info=True)
+        try:
+            await bot.delete_message(chat_id=message.from_user.id, message_id=progress.message_id)
+        except Exception:
+            pass
+        await message.answer(f"❌ Не удалось собрать таблицу: {e}", parse_mode=None)
+        return
+
+    total = len(rows)
+    approved = sum(1 for r in rows if r[6] == 'опубликована')
+    pending = sum(1 for r in rows if r[6] == 'на модерации')
+    without = total - approved - pending
 
     await bot.send_document(
         chat_id=message.from_user.id,
-        document=BufferedInputFile(data, filename="nebesnoe_users.csv"),
+        document=BufferedInputFile(data, filename="nebesnoe_users.xlsx"),
         caption=(
             f"📊 Все пользователи бота: {total}\n\n"
             f"• ✅ Опубликовано анкет: {approved}\n"
             f"• ⏳ На модерации: {pending}\n"
             f"• 👤 Без анкеты: {without}\n\n"
-            f"Файл в UTF-16 — Excel и Google Таблицы открывают без кракозябр.\n"
-            f"Google Таблица: Файл → Импорт → Загрузить этот файл."
+            f"Excel и Google Таблицы открывают файл сразу, без настроек импорта.\n"
+            f"У кого нет анкеты — имя и ник взяты из Telegram."
         ),
         parse_mode=None
     )
-    logger.info(f"Admin exported users CSV ({total} users, {approved} approved)")
+    try:
+        await bot.delete_message(chat_id=message.from_user.id, message_id=progress.message_id)
+    except Exception:
+        pass
+    logger.info(f"Admin exported XLSX ({total} users, {approved} approved)")
 
 
 # ============================================
