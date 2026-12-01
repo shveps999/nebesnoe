@@ -68,12 +68,18 @@ async def init_db():
                     tg_id BIGINT PRIMARY KEY,
                     last_menu_message_id INT NULL,
                     list_message_ids TEXT NULL,
+                    notice_message_id INT NULL,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
                 )
             """)
             # Миграция: колонка для точного удаления стены гостей
             try:
                 await cur.execute("ALTER TABLE user_messages ADD COLUMN list_message_ids TEXT NULL AFTER last_menu_message_id")
+            except Exception:
+                pass
+            # Миграция: колонка для сервисных уведомлений (заменяются, а не копятся)
+            try:
+                await cur.execute("ALTER TABLE user_messages ADD COLUMN notice_message_id INT NULL AFTER list_message_ids")
             except Exception:
                 pass
             await conn.commit()
@@ -380,6 +386,28 @@ async def get_user_list_messages(tg_id):
         return [int(m) for m in ids] if isinstance(ids, list) else []
     except (ValueError, TypeError):
         return []
+
+
+async def save_user_notice(tg_id, message_id):
+    """ID последнего сервисного уведомления перед меню. None — очистить"""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "INSERT INTO user_messages (tg_id, notice_message_id) VALUES (%s, %s) "
+                "ON DUPLICATE KEY UPDATE notice_message_id = %s",
+                (tg_id, message_id, message_id)
+            )
+            await conn.commit()
+
+
+async def get_user_notice(tg_id):
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT notice_message_id FROM user_messages WHERE tg_id = %s", (tg_id,))
+            row = await cur.fetchone()
+    return row[0] if row else None
 
 
 async def get_all_user_tg_ids():
