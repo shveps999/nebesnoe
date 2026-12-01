@@ -6,7 +6,7 @@ from bot.settings import is_event_enabled, get_event_label
 def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, event_enabled=None):
     """Кнопки видны всем, доступ проверяется в хендлерах.
     Пункты ивента показываются только когда ивент включён (/event_on).
-    guests_count оставлен для совместимости вызовов — в кнопках не показывается."""
+    Счётчик гостей показывается в кнопке списка, когда есть хотя бы один гость."""
     if event_enabled is None:
         event_enabled = is_event_enabled()
     label = get_event_label()
@@ -19,7 +19,10 @@ def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, even
         else:
             b.button(text=f"⚡️ Записаться на вечеринку {label}", callback_data="rsvp_toggle")
 
-        b.button(text=f"👁 Кто будет на вечеринке {label}", callback_data="guest_list")
+        guests_text = f"👁 Кто будет на вечеринке {label}"
+        if guests_count:
+            guests_text += f" ({guests_count})"
+        b.button(text=guests_text, callback_data="guest_list")
 
     b.button(text="💎 Смотреть сообщество", callback_data="collab_search")
 
