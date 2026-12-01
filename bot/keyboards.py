@@ -1,6 +1,7 @@
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardButton
 from bot.settings import is_event_enabled, get_event_label
+from bot.categories import button_texts
 
 
 def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, event_enabled=None):
@@ -52,11 +53,13 @@ def get_manage_profile_keyboard(is_going=False):
 
 def get_multiselect_keyboard(mapping, selected, prefix, done_text="✅ Готово",
                              all_button=False, cancel_cb=None, cancel_text="❌ Отмена"):
-    """Категории: 2 столбца. Отмена слева, действие справа."""
+    """Категории: 2 столбца, подписи прижаты влево, галочки по правому краю.
+    Ширины добираются невидимыми символами автоматически (bot.categories).
+    Отмена слева, действие справа."""
     b = InlineKeyboardBuilder()
-    for key, label in mapping.items():
-        mark = " ✅" if key in selected else ""
-        b.button(text=label + mark, callback_data=f"{prefix}:{key}")
+    texts = button_texts(mapping, selected)
+    for key in mapping:
+        b.button(text=texts[key], callback_data=f"{prefix}:{key}")
     b.adjust(2)
     if all_button:
         b.row(InlineKeyboardButton(text="🌟 Показать всех", callback_data=f"{prefix}:all"))
