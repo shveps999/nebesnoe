@@ -1,16 +1,16 @@
 # Категории для выбора (с эмодзи - для кнопок)
 OCCUPATIONS = {
-    "musician": "🎵 Музыкант",
-    "producer": "🎬 Продюсер",
+    "musician": "🎤 Музыкант⠀⠀⠀⠀⠀⠀",
+    "producer": "🎬 Продюсер⠀⠀⠀⠀⠀⠀",
     "artist": "🎨 Художник",
     "designer": "✏️ Дизайнер",
-    "actor": "🎭 Актёр",
-    "director": "🎥 Режиссёр",
-    "photographer": "📸 Фотограф",
-    "videographer": "📹 Видеограф",
+    "actor": "🎭 Актёр⠀⠀⠀",
+    "director": "🎥 Режиссёр⠀⠀⠀⠀⠀⠀",
+    "photographer": "📸 Фотограф⠀⠀⠀⠀⠀⠀",
+    "videographer": "📹 Видеограф⠀⠀⠀⠀⠀",
     "event_organizer": "🎪 Event-организатор",
     "content_maker": "📱 Контент-мейкер",
-    "tech_specialist": "🎛 Тех. спец. (Свет/звук/IT)",
+    "tech_specialist": "🎛 Cпец. (Свет/звук/IT)",
     "creative_person": "✨ Творческая личность"
 }
 
