@@ -18,7 +18,8 @@ from bot.config import ADMIN_ID, MODERATION_CHAT_ID
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
 from bot.categories import OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN, parse_keys, labels
 from bot.handlers.start import (
-    send_menu_message, delete_message_safe, _drop_menu_anchor, _drop_menu_media
+    send_menu_message, send_main_menu, delete_message_safe,
+    _drop_menu_anchor, _drop_menu_media
 )
 
 logger = logging.getLogger(__name__)
@@ -245,8 +246,9 @@ async def cancel_process(callback: types.CallbackQuery, state: FSMContext, bot: 
     if data.get('last_message_id'):
         await delete_message_safe(bot, callback.from_user.id, data['last_message_id'])
     await state.clear()
-    await send_menu_message(bot, callback.from_user.id, "❌ Отменено.", parse_mode=None)
-    await callback.answer()
+    await delete_message_safe(bot, callback.from_user.id, callback.message.message_id)
+    await send_main_menu(callback.message, bot, callback.from_user.id)
+    await callback.answer("❌ Отменено")
 
 
 @router.message(StateFilter(ProfileForm.name, EditForm.name), F.text)
@@ -278,7 +280,7 @@ async def process_name(message: types.Message, state: FSMContext, bot: Bot):
             occ_sel = parse_keys(profile.get('occupations'))
 
     await state.update_data(name=name, occ_sel=occ_sel)
-    
+
     selected_text = format_selected(occ_sel, OCCUPATIONS)
     msg = await message.answer(
         f"🎭 **Род деятельности**\n\n"
@@ -308,7 +310,7 @@ async def process_occupations(callback: types.CallbackQuery, state: FSMContext):
             if profile:
                 look_sel = parse_keys(profile.get('looking'))
         await state.update_data(occupations=selected, look_sel=look_sel)
-        
+
         selected_text = format_selected(look_sel, LOOKING)
         try:
             await callback.message.edit_text(
@@ -330,7 +332,7 @@ async def process_occupations(callback: types.CallbackQuery, state: FSMContext):
         else:
             selected.append(action)
         await state.update_data(occ_sel=selected)
-        
+
         selected_text = format_selected(selected, OCCUPATIONS)
         try:
             await callback.message.edit_text(
@@ -374,7 +376,7 @@ async def process_looking(callback: types.CallbackQuery, state: FSMContext):
         else:
             selected.append(action)
         await state.update_data(look_sel=selected)
-        
+
         selected_text = format_selected(selected, LOOKING)
         try:
             await callback.message.edit_text(
