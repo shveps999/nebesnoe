@@ -56,12 +56,26 @@ async def init_db():
                         is_going_to_event BOOLEAN DEFAULT FALSE,
                         status VARCHAR(50) DEFAULT 'pending',
                         admin_comment TEXT,
+                        published_at TIMESTAMP NULL DEFAULT NULL,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                         INDEX idx_tg_id (tg_id),
                         INDEX idx_status (status)
                     )
                 """)
+            # Миграция: дата публикации анкеты (для экспорта участников)
+            try:
+                await cur.execute("ALTER TABLE profiles ADD COLUMN published_at TIMESTAMP NULL DEFAULT NULL")
+            except Exception:
+                pass
+            # Уже опубликованным анкетам проставляем дату по последнему обновлению
+            try:
+                await cur.execute(
+                    "UPDATE profiles SET published_at = updated_at "
+                    "WHERE status = 'approved' AND published_at IS NULL"
+                )
+            except Exception:
+                pass
 
             await cur.execute("""
                 CREATE TABLE IF NOT EXISTS user_messages (
@@ -254,6 +268,7 @@ async def get_bot_stats():
 
             await cur.execute("SELECT COUNT(DISTINCT tg_id) AS cnt FROM profiles WHERE status = 'approved'")
             broadcast_approved = (await cur.fetchone())['cnt']
+
     return {
         'users_total': users_total,
         'users_new_7d': users_new_7d,
@@ -303,10 +318,18 @@ async def update_profile_status(profile_id, status, comment=None):
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
-            await cur.execute(
-                "UPDATE profiles SET status = %s, admin_comment = %s WHERE id = %s",
-                (status, comment, profile_id)
-            )
+            if status == 'approved':
+                # дата первой публикации не сбрасывается при повторном одобрении
+                await cur.execute(
+                    "UPDATE profiles SET status = %s, admin_comment = %s, "
+                    "published_at = COALESCE(published_at, NOW()) WHERE id = %s",
+                    (status, comment, profile_id)
+                )
+            else:
+                await cur.execute(
+                    "UPDATE profiles SET status = %s, admin_comment = %s WHERE id = %s",
+                    (status, comment, profile_id)
+                )
             await conn.commit()
 
 
