@@ -14,7 +14,8 @@ from bot.database import (
     get_approved_profiles, get_event_guests, get_profile_by_id, get_profile_by_tg_id,
     get_user_last_message, save_user_message,
     get_user_list_messages, save_user_list_messages,
-    update_photo_file_id, set_event_going, user_has_consented, save_user_consent
+    update_photo_file_id, set_event_going, user_has_consented, save_user_consent,
+    save_user_notice, get_user_notice
 )
 from bot.config import ADMIN_ID
 from bot.categories import (
@@ -40,15 +41,18 @@ NEED_PROFILE_ALERT = "⚠️ Сначала добавьте анкету и д�
 MENU_FALLBACK_TEXT = "🏠 Меню"
 
 WELCOME_TEXT = (
-    "🎉 Добро пожаловать в Небесное!\n\n"
-    "Это бот творческих вечеринок. Здесь ты записываешься на ивент, "
-    "смотришь, кто идёт, и находишь людей для коллаб.\n\n"
+    "<b>Добро пожаловать в Арт-Нетворкинг «Царства Небесного» 💫</b>\n\n"
+    "Это твой доступ к творческому сообществу Петербурга. Здесь можно найти "
+    "коллаборацию или новые знакомства в своей сфере, посмотреть участников "
+    "мероприятия и их проекты, добавить свою анкету в сообщество\n\n"
     "Как всё работает:\n"
-    "1️⃣ Создай анкету — это пара минут, её проверит организатор\n"
-    "2️⃣ После одобрения жми «🎟 Записаться на вечеринку»\n"
-    "3️⃣ Смотри «👀 Кто уже идёт» и пиши тем, с кем хочешь что-то сделать вместе\n\n"
-    "🤝 Коллаба — это совместный проект: трек, съёмка, выставка, сет — что угодно.\n\n"
-    "📌 Это сообщение останется здесь как памятка. Меню и все кнопки — ниже 👇"
+    "• Создай анкету - это минута времени. После модерации она появится "
+    "в общем списке по кнопке «Смотреть сообщество»\n"
+    "• После публикации анкеты жми «Записаться на вечеринку», если идешь сам\n"
+    "• Смотри «Кто будет на вечеринке», пиши тем, с кем хочешь что-то сделать вместе\n"
+    "• Жми «Смотреть сообщество» и ищи коллаборации, помощь и общение "
+    "вне наших вечеринок в постоянной базе\n\n"
+    "📌 Это сообщение останется здесь как памятка. Меню и все кнопки - ниже 👇"
 )
 
 WELCOME_MENU_DELAY = 1.0
@@ -121,6 +125,7 @@ async def clear_interactive_screens(bot: Bot, user_tg_id: int, delete_announces:
     except Exception as e:
         logger.warning(f"clean menu {user_tg_id}: {e}")
     await _drop_menu_media(bot, user_tg_id)
+    await _drop_notice(bot, user_tg_id)
     if delete_announces:
         try:
             for mid in await get_announce_messages(user_tg_id):
@@ -135,18 +140,35 @@ async def clear_interactive_screens(bot: Bot, user_tg_id: int, delete_announces:
 # ============================================
 
 async def _send_notice(bot: Bot, user_tg_id: int, text: str, parse_mode: str = "Markdown"):
-    """Отдельное текстовое уведомление ДО меню. Не отслеживается — остаётся в истории."""
+    """Отдельное текстовое уведомление ДО меню.
+
+    ID сохраняется в БД: следующий показ меню удалит это сообщение,
+    поэтому уведомления заменяют друг друга, а не копятся в чате.
+    """
+    msg = None
     try:
-        await bot.send_message(chat_id=user_tg_id, text=text, parse_mode=parse_mode,
-                               disable_web_page_preview=True)
+        msg = await bot.send_message(chat_id=user_tg_id, text=text, parse_mode=parse_mode,
+                                     disable_web_page_preview=True)
     except TelegramBadRequest:
         try:
-            await bot.send_message(chat_id=user_tg_id, text=text, parse_mode=None,
-                                   disable_web_page_preview=True)
+            msg = await bot.send_message(chat_id=user_tg_id, text=text, parse_mode=None,
+                                         disable_web_page_preview=True)
         except Exception as e:
             logger.warning(f"Не удалось отправить уведомление {user_tg_id}: {e}")
     except Exception as e:
         logger.warning(f"Не удалось отправить уведомление {user_tg_id}: {e}")
+    await save_user_notice(user_tg_id, msg.message_id if msg else None)
+
+
+async def _drop_notice(bot, user_tg_id):
+    """Удалить прошлое сервисное уведомление («Отменено», «Мы получили данные» и т.п.)."""
+    try:
+        mid = await get_user_notice(user_tg_id)
+        if mid:
+            await delete_message_safe(bot, user_tg_id, mid)
+            await save_user_notice(user_tg_id, None)
+    except Exception as e:
+        logger.warning(f"Не удалось убрать уведомление {user_tg_id}: {e}")
 
 
 async def send_menu_message(bot: Bot, user_tg_id: int, text: str = None,
@@ -155,6 +177,7 @@ async def send_menu_message(bot: Bot, user_tg_id: int, text: str = None,
 
     Меню — это сама гифка с инлайн-кнопками, без текстового сообщения.
     Если передан text — он уходит ОТДЕЛЬНЫМ сообщением ДО гифки (уведомление).
+    Прошлое уведомление удаляется — в чате всегда максимум одно.
     Если гифка не задана — короткая плашка-заглушка с кнопками.
     """
     profile = await get_profile_by_tg_id(user_tg_id)
@@ -170,6 +193,9 @@ async def send_menu_message(bot: Bot, user_tg_id: int, text: str = None,
 
     # legacy: убираем старую отдельную гифку, если осталась с прошлой версии
     await _drop_menu_media(bot, user_tg_id)
+
+    # прошлое уведомление убираем при каждом показе меню — не копится
+    await _drop_notice(bot, user_tg_id)
 
     # уведомление (если есть) — отдельным текстом ДО меню
     if text:
@@ -245,7 +271,7 @@ async def consent_agree_callback(callback: types.CallbackQuery, bot: Bot):
         try:
             await bot.send_message(
                 chat_id=user_tg_id, text=WELCOME_TEXT,
-                parse_mode=None, disable_web_page_preview=True
+                parse_mode="HTML", disable_web_page_preview=True
             )
         except Exception as e:
             logger.warning(f"Не удалось отправить приветствие {user_tg_id}: {e}")
@@ -311,6 +337,7 @@ async def announce_go_callback(callback: types.CallbackQuery, bot: Bot):
     await _delete_guest_list(bot, user_tg_id)
     await _drop_menu_anchor(bot, user_tg_id)
     await _drop_menu_media(bot, user_tg_id)
+    await _drop_notice(bot, user_tg_id)
 
 
 @router.callback_query(F.data == "announce_menu")
@@ -462,14 +489,14 @@ async def guest_list_callback(callback: types.CallbackQuery, bot: Bot):
         await callback.answer(EVENT_OFF_ALERT, show_alert=True)
         return
     if not await _can_view(user_tg_id):
-        await callback.answer("⚠️ Сначала добавьте анкету, чтобы посмотреть, кто идёт 😉", show_alert=True)
+        await callback.answer("⚠️ Сначала добавьте анкету, чтобы посмотреть, кто будет на вечеринке 😉", show_alert=True)
         return
 
     guests = await get_event_guests()
     if not guests:
         await callback.answer(
             f"Пока никто не записался на вечеринку {get_event_label()} 😴\n"
-            f"Будь первым — жми «🎟 Записаться на вечеринку» в меню!",
+            f"Будь первым — жми «⚡️ Записаться на вечеринку» в меню!",
             show_alert=True
         )
         return
@@ -551,7 +578,7 @@ async def collab_search_callback(callback: types.CallbackQuery, bot: Bot, state:
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
         return
     if not await _can_view(user_tg_id):
-        await callback.answer("⚠️ Сначала добавьте анкету, чтобы искать людей для коллаба 😉", show_alert=True)
+        await callback.answer("⚠️ Сначала добавьте анкету, чтобы смотреть сообщество 😉", show_alert=True)
         return
     await callback.answer()
     await state.update_data(search_sel=[])
