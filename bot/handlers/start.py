@@ -33,8 +33,8 @@ router = Router()
 
 PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1bAcr5y_Ne3oFTOYPK8TXbOe09e-ZyMJhHrb8fpMug0M/edit?usp=sharing"
 
-EVENT_OFF_ALERT = "🌙 Сейчас нет активной вечеринки. Как только анонсируем новую — кнопки записи и списка гостей вернутся в меню."
-NEED_PROFILE_ALERT = "⚠️ Сначала добавьте анкету и дождитесь одобрения — тогда сможете записаться 😉"
+EVENT_OFF_ALERT = "🌙 Сейчас нет активной вечеринки. Как только анонсируем новую - кнопки записи и списка гостей вернутся в меню."
+NEED_PROFILE_ALERT = "⚠️ Сначала добавьте анкету и дождитесь модерации - тогда сможете попасть в список гостей"
 
 # Короткая плашка-заглушка, если гифка не задана (/menu_gif off).
 # Когда гифка есть — меню это сама гифка с кнопками, без текста.
@@ -52,7 +52,7 @@ WELCOME_TEXT = (
     "• Смотри «Кто будет на вечеринке», пиши тем, с кем хочешь что-то сделать вместе\n"
     "• Жми «Смотреть сообщество» и ищи коллаборации, помощь и общение "
     "вне наших вечеринок в постоянной базе\n\n"
-    "📌 Это сообщение останется здесь как памятка. Меню и все кнопки - ниже 👇"
+    "📌 Это сообщение останется здесь как памятка. Меню и все кнопки - ниже"
 )
 
 WELCOME_MENU_DELAY = 1.0
@@ -237,7 +237,7 @@ async def send_main_menu(message: types.Message, bot: Bot, user_tg_id: int, dele
 async def show_consent_flow(message: types.Message, bot: Bot):
     tg_id = message.from_user.id
     consent_text = (
-        "👋 <b>Привет! Это бот вечеринок Небесное.</b>\n\n"
+        "👋 <b>Привет! Сейчас покажем как все работает\n\n"
         "Перед началом нужно твоё согласие на обработку персональных данных:\n\n"
         "🔹 Собираем: имя, род деятельности, кого ищешь, фото, ник в тг, "
         "ссылку на работы (по желанию)\n"
@@ -323,10 +323,10 @@ async def announce_go_callback(callback: types.CallbackQuery, bot: Bot):
 
     label = get_event_label()
     if profile['is_going_to_event']:
-        await callback.answer(f"Ты уже в списке гостей на {label} ✅", show_alert=True)
+        await callback.answer(f"Ты уже в списке гостей на {label} ⭐️", show_alert=True)
     else:
         await set_event_going(user_tg_id, True)
-        await callback.answer(f"Принято! Ты в списке гостей на {label} ✅", show_alert=True)
+        await callback.answer(f"Принято! Ты в списке гостей на {label} ⭐️", show_alert=True)
         logger.info(f"User {user_tg_id} RSVP from announce -> True")
 
     try:
@@ -404,7 +404,7 @@ async def _toggle_rsvp(callback: types.CallbackQuery, bot: Bot, from_manage: boo
         pass
 
     if new_state:
-        await callback.answer("Принято! Ты в списке гостей ✅ Теперь тебя увидят остальные", show_alert=True)
+        await callback.answer("Принято! Ты в списке гостей ⭐️ Теперь тебя увидят остальные", show_alert=True)
     else:
         await callback.answer("Запись отменена")
     logger.info(f"User {user_tg_id} RSVP -> {new_state}")
@@ -543,7 +543,7 @@ def _collab_filter_text(selected: list) -> str:
 def _collab_filter_keyboard(selected: list):
     return get_multiselect_keyboard(OCCUPATIONS, selected, "search",
                                     done_text="🔍 Показать", all_button=True,
-                                    cancel_cb="back_to_menu", cancel_text="🏠 Меню")
+                                    cancel_cb="back_to_menu", cancel_text="💌 Меню")
 
 
 async def _send_card(bot, user_tg_id, p, idx, total, ctx):
@@ -578,7 +578,7 @@ async def collab_search_callback(callback: types.CallbackQuery, bot: Bot, state:
         await callback.answer("⚠️ Сначала дайте согласие на обработку данных", show_alert=True)
         return
     if not await _can_view(user_tg_id):
-        await callback.answer("⚠️ Сначала добавьте анкету, чтобы смотреть сообщество 😉", show_alert=True)
+        await callback.answer("⚠️ Сначала добавьте анкету, чтобы смотреть людей из сообщества", show_alert=True)
         return
     await callback.answer()
     await state.update_data(search_sel=[])
