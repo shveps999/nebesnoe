@@ -5,7 +5,8 @@ from bot.settings import is_event_enabled, get_event_label
 
 def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, event_enabled=None):
     """Кнопки видны всем, доступ проверяется в хендлерах.
-    Пункты ивента показываются только когда ивент включён (/event_on)."""
+    Пункты ивента показываются только когда ивент включён (/event_on).
+    guests_count оставлен для совместимости вызовов — в кнопках не показывается."""
     if event_enabled is None:
         event_enabled = is_event_enabled()
     label = get_event_label()
@@ -16,15 +17,14 @@ def get_main_menu_inline(has_profile=False, is_going=False, guests_count=0, even
         if is_going:
             b.button(text="✅ Я иду · отменить запись", callback_data="rsvp_toggle")
         else:
-            b.button(text=f"🎟 Записаться на вечеринку {label}", callback_data="rsvp_toggle")
+            b.button(text=f"⚡️ Записаться на вечеринку {label}", callback_data="rsvp_toggle")
 
-        guests_text = f"👀 Кто уже идёт ({guests_count})" if guests_count else "👀 Кто уже идёт"
-        b.button(text=guests_text, callback_data="guest_list")
+        b.button(text=f"👁 Кто будет на вечеринке {label}", callback_data="guest_list")
 
-    b.button(text="🤝 Найти людей для коллаба", callback_data="collab_search")
+    b.button(text="💎 Смотреть сообщество", callback_data="collab_search")
 
     if has_profile:
-        b.button(text="🗝 Управление анкетой", callback_data="manage_profile")
+        b.button(text="⚙️ Управление анкетой", callback_data="manage_profile")
     else:
         b.button(text="📝 Создать анкету", callback_data="add_profile")
 
@@ -40,7 +40,7 @@ def get_manage_profile_keyboard(is_going=False):
         if is_going:
             b.button(text="❌ Отменить запись на вечеринку", callback_data="rsvp_manage")
         else:
-            b.button(text=f"🎟 Записаться на вечеринку {label}", callback_data="rsvp_manage")
+            b.button(text=f"⚡️ Записаться на вечеринку {label}", callback_data="rsvp_manage")
     b.button(text="🗑 Удалить анкету", callback_data="delete_profile")
     b.button(text="🏠 В главное меню", callback_data="back_to_menu")
     b.adjust(1)
