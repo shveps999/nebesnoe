@@ -2,6 +2,7 @@ import asyncio
 import csv
 import io
 import logging
+from datetime import datetime
 from aiogram import Router, F, types, Bot
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -23,7 +24,9 @@ from bot.database import (
 )
 from bot.s3_storage import delete_multiple_photos_from_s3
 from bot.config import ADMIN_ID, MODERATION_CHAT_ID
-from bot.categories import OCCUPATIONS, LOOKING, parse_keys, labels
+from bot.categories import (
+    OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN, parse_keys, labels
+)
 from bot.settings import (
     is_event_enabled, get_event_label, set_event_enabled,
     set_event_label, normalize_event_label, MAX_LABEL_LEN,
@@ -72,10 +75,10 @@ class MenuMediaForm(StatesGroup):
 def _event_status_text() -> str:
     if is_event_enabled():
         mode = "🟢 Ивент ВКЛЮЧЁН"
-        detail = "В меню есть «🎟 Записаться на вечеринку» и «👀 Кто уже идёт»."
+        detail = "В меню есть «⚡️ Записаться в список гостей» и «👁 Кто будет на вечеринке»."
     else:
         mode = "🌙 Ивент ВЫКЛЮЧЕН"
-        detail = "В меню только коллабы и анкеты."
+        detail = "В меню только сообщество и анкеты."
     media_id, kind = get_menu_media()
     media_line = f"🎞 Медиа над меню: {'да (' + kind + ')' if media_id else 'нет'}"
     return (
@@ -136,7 +139,7 @@ async def cmd_set_date(message: types.Message, state: FSMContext, bot: Bot):
     if not arg:
         msg = await message.answer(
             f"📅 Текущая дата: **{escape_markdown(get_event_label())}**\n\n"
-            f"Пришли новую дату (до {MAX_LABEL_LEN} символов): `22.01` или `22 января`.\n\n"
+            f"Пришли новую дату (до {MAX_LABEL_LEN} символов): `22.01` или `22 января`.\n"
             f"Или сразу: /set\\_date 22.01",
             parse_mode="Markdown", reply_markup=get_cancel_keyboard()
         )
@@ -205,7 +208,7 @@ async def cmd_menu_gif(message: types.Message, state: FSMContext, bot: Bot):
         f"🎞 **Медиа над меню**\n\n{status}\n\n"
         f"Пришли **GIF** или **фото** — оно будет висеть прямо над главным меню "
         f"у всех пользователей, при каждом вызове меню.\n\n"
-        f"⚠️ GIF отправляй именно как гифку (не файлом/документом).\n\n"
+        f"⚠️ GIF отправляй именно как гифку (не файлом/документом).\n"
         f"Убрать: /menu\\_gif off",
         parse_mode="Markdown", reply_markup=get_cancel_keyboard()
     )
@@ -301,7 +304,7 @@ async def cmd_announce(message: types.Message, state: FSMContext, bot: Bot):
     msg = await message.answer(
         "📣 **Анонс вечеринки**\n\n"
         "Шаг 1/3. Пришли короткий текст анонса.\n\n"
-        f"Дата сейчас: **{escape_markdown(get_event_label())}** (меняется /set\\_date)\n\n"
+        f"Дата сейчас: **{escape_markdown(get_event_label())}** (меняется /set\\_date)\n"
         f"Можно сразу: `/announce Вечеринка 22.01, сбор в 19:00`",
         parse_mode="Markdown", reply_markup=get_cancel_keyboard()
     )
@@ -409,7 +412,8 @@ async def announce_media_wrong(message: types.Message, state: FSMContext, bot: B
         except Exception:
             pass
     msg = await message.answer(
-        "❌ Нужен **GIF** или **фото**.\n\nПришли медиа или нажми /skip:",
+        "❌ Нужен **GIF** или **фото**.\n\n"
+        "Пришли медиа или нажми /skip:",
         parse_mode="Markdown", reply_markup=get_cancel_keyboard()
     )
     await state.update_data(last_message_id=msg.message_id)
@@ -436,7 +440,7 @@ async def _announce_preview(message: types.Message, state: FSMContext, bot: Bot)
     note = (
         f"👥 Получателей: **{count}**\n"
         f"🧹 У каждого будут удалены: меню, гифка, список гостей и прошлые анонсы.\n"
-        f"Кнопки: 🏠 Меню · ⚡️ Иду{warn}"
+        f"Кнопки: 💌 Меню · ⚡️ Иду{warn}"
     )
     msg = await message.answer(note, parse_mode="Markdown",
                                reply_markup=get_announce_confirm_keyboard(count))
@@ -549,7 +553,8 @@ async def cmd_wipe(message: types.Message, bot: Bot):
 
     if target_id == ADMIN_ID:
         await message.answer(
-            "🚫 Себя (админа) стереть нельзя.\n\nТестируй /wipe на втором аккаунте.",
+            "🚫 Себя (админа) стереть нельзя.\n\n"
+            "Тестируй /wipe на втором аккаунте.",
             parse_mode=None
         )
         return
@@ -668,7 +673,8 @@ async def admin_edit_request(callback: types.CallbackQuery, state: FSMContext):
         moderation_chat_id=callback.message.chat.id
     )
     await callback.message.answer(
-        "✏️ **Введите комментарий для пользователя**\n\nЧто нужно исправить в анкете?",
+        "✏️ **Введите комментарий для пользователя**\n\n"
+        "Что нужно исправить в анкете?",
         parse_mode="Markdown"
     )
     await state.set_state(AdminEdit.comment)
@@ -724,8 +730,8 @@ async def admin_send_comment(message: types.Message, state: FSMContext, bot: Bot
 async def cmd_update_list(message: types.Message):
     await message.answer(
         f"⚠️ **Новый ивент?**\n\n"
-        f"Снимет отметку «иду» со **всех** гостей вечеринки {escape_markdown(get_event_label())}.\n\n"
-        f"✅ Анкеты останутся в базе и в поиске коллаб.\n\n"
+        f"Снимет отметку «иду» со **всех** гостей вечеринки {escape_markdown(get_event_label())}.\n"
+        f"✅ Анкеты останутся в базе и в поиске коллаб.\n"
         f"Дату меняй командой /set\\_date.",
         parse_mode="Markdown", reply_markup=get_update_list_confirm_keyboard()
     )
@@ -738,7 +744,8 @@ async def update_list_confirm(callback: types.CallbackQuery, bot: Bot):
         return
     count = await reset_event_list()
     await callback.message.edit_text(
-        f"✅ Список гостей очищен: снято отметок — **{count}**.\n\nАнкеты не тронуты.",
+        f"✅ Список гостей очищен: снято отметок — **{count}**.\n"
+        f"Анкеты не тронуты.",
         parse_mode="Markdown"
     )
     await send_main_menu(callback.message, bot, callback.from_user.id)
@@ -757,47 +764,97 @@ async def update_list_cancel(callback: types.CallbackQuery, bot: Bot):
 
 
 # ============================================
-# /export
+# /export — таблица ВСЕХ пользователей бота
 # ============================================
+
+def _fmt_dt(value) -> str:
+    """datetime из MySQL -> 'ДД.ММ.ГГГГ ЧЧ:ММ'."""
+    if not value:
+        return ""
+    if isinstance(value, str):
+        return value
+    return value.strftime("%d.%m.%Y %H:%M")
+
+
+def _latest_profiles(profiles: list) -> dict:
+    """{tg_id: самая свежая анкета} — записей на человека может быть несколько."""
+    latest = {}
+    for p in profiles:
+        prev = latest.get(p['tg_id'])
+        if prev is None or p['id'] > prev['id']:
+            latest[p['tg_id']] = p
+    return latest
+
+
+def _build_users_csv(profiles: list, consented: list) -> bytes:
+    """Таблица ВСЕХ пользователей бота: одна строка на человека.
+
+    Порядок: опубликованные (по дате публикации), затем на модерации,
+    затем без анкеты. Формат: табуляция + UTF-16 с BOM — Excel и Google
+    Таблицы в любой локали открывают кириллицу без кракозябр.
+    """
+    latest = _latest_profiles(profiles)
+    consent_map = {c['tg_id']: c.get('consented_at') for c in consented}
+
+    rows = []
+    for tg_id in set(latest) | set(consent_map):
+        p = latest.get(tg_id)
+        if p and p.get('status') == 'approved':
+            status, group = 'опубликована', 0
+        elif p:
+            status, group = 'на модерации', 1
+        else:
+            status, group = 'без анкеты', 2
+        when = (p.get('published_at') or p.get('created_at')) if p else None
+        when = when or consent_map.get(tg_id) or datetime.min
+        rows.append((group, when, tg_id, p, status))
+
+    rows.sort(key=lambda r: (r[0], r[1], r[2]))
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter='\t')
+    writer.writerow(["Имя", "Род деятельности", "Кого ищет",
+                     "Дата публикации анкеты", "Имя пользователя в Telegram",
+                     "ID в Telegram", "Статус анкеты"])
+    for _group, _when, tg_id, p, status in rows:
+        writer.writerow([
+            p['name'] if p else "",
+            labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN) if p else "",
+            labels(parse_keys(p.get('looking')), LOOKING_PLAIN) if p else "",
+            _fmt_dt(p.get('published_at')) if p else "",
+            (p.get('tg_username') or "") if p else "",
+            str(tg_id),
+            status,
+        ])
+    return buf.getvalue().encode('utf-16')
+
 
 @router.message(Command("export"), F.from_user.id == ADMIN_ID)
 async def cmd_export(message: types.Message, bot: Bot):
     profiles = await get_all_profiles_full()
     consented = await get_all_consented()
-    consent_map = {c['tg_id']: c['consented_at'] for c in consented}
-    profile_tg_ids = {p['tg_id'] for p in profiles}
+    data = _build_users_csv(profiles, consented)
 
-    buf = io.StringIO()
-    writer = csv.writer(buf, delimiter=';')
-    writer.writerow(["tg_id", "Имя", "Telegram", "Род деятельности", "Кого ищут",
-                     "Работы", "Фото", "Статус анкеты", f"Идёт на ивент {get_event_label()}", "Согласие от"])
-    status_ru = {'approved': 'опубликована', 'pending': 'на модерации'}
-    for p in profiles:
-        writer.writerow([
-            p['tg_id'], p['name'], p.get('tg_username') or "",
-            labels(parse_keys(p.get('occupations')), OCCUPATIONS),
-            labels(parse_keys(p.get('looking')), LOOKING),
-            p.get('portfolio_url') or "", p.get('photo_url') or "",
-            status_ru.get(p['status'], p['status']),
-            "да" if p['is_going_to_event'] else "нет",
-            str(consent_map.get(p['tg_id'], "")),
-        ])
-    for c in consented:
-        if c['tg_id'] not in profile_tg_ids:
-            writer.writerow([c['tg_id'], "", "", "", "", "", "", "без анкеты", "нет", str(c['consented_at'] or "")])
+    latest = _latest_profiles(profiles)
+    total = len(set(latest) | {c['tg_id'] for c in consented})
+    approved = sum(1 for p in latest.values() if p.get('status') == 'approved')
+    pending = len(latest) - approved
+    without = total - len(latest)
 
-    data = buf.getvalue().encode('utf-8-sig')
     await bot.send_document(
         chat_id=message.from_user.id,
         document=BufferedInputFile(data, filename="nebesnoe_users.csv"),
         caption=(
-            f"📊 Выгрузка: {len(profiles)} анкет + "
-            f"{len(consented) - len(profile_tg_ids & set(consent_map))} юзеров без анкет.\n\n"
+            f"📊 Все пользователи бота: {total}\n\n"
+            f"• ✅ Опубликовано анкет: {approved}\n"
+            f"• ⏳ На модерации: {pending}\n"
+            f"• 👤 Без анкеты: {without}\n\n"
+            f"Файл в UTF-16 — Excel и Google Таблицы открывают без кракозябр.\n"
             f"Google Таблица: Файл → Импорт → Загрузить этот файл."
         ),
         parse_mode=None
     )
-    logger.info(f"Admin exported CSV ({len(profiles)} profiles)")
+    logger.info(f"Admin exported users CSV ({total} users, {approved} approved)")
 
 
 # ============================================
@@ -917,7 +974,8 @@ async def broadcast_cats(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(bcat_sel=[])
     try:
         await callback.message.edit_text(
-            "🎯 **Кому шлём?**\n\nВыбери категории (мультивыбор), потом «Отправить»:",
+            "🎯 **Кому шлём?**\n\n"
+            "Выбери категории (мультивыбор), потом «Отправить»:",
             parse_mode="Markdown",
             reply_markup=get_multiselect_keyboard(OCCUPATIONS, [], "bcat",
                                                   done_text="🚀 Отправить", cancel_cb="broadcast_cancel")
