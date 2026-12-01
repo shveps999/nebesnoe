@@ -38,7 +38,7 @@ NEED_PROFILE_ALERT = "⚠️ Сначала добавьте анкету и д�
 
 # Короткая плашка-заглушка, если гифка не задана (/menu_gif off).
 # Когда гифка есть — меню это сама гифка с кнопками, без текста.
-MENU_FALLBACK_TEXT = "🏠 Меню"
+MENU_FALLBACK_TEXT = "💌 Меню"
 
 WELCOME_TEXT = (
     "<b>Добро пожаловать в Арт-Нетворкинг «Царства Небесного» 💫</b>\n\n"
@@ -404,7 +404,7 @@ async def _toggle_rsvp(callback: types.CallbackQuery, bot: Bot, from_manage: boo
         pass
 
     if new_state:
-        await callback.answer("Принято! Ты в списке гостей ⭐️ Теперь тебя увидят остальные", show_alert=True)
+        await callback.answer("⭐️ Принято! Ты в списке гостей, теперь твоя анкета отображается в разделе «Кто будет на вечеринке»", show_alert=True)
     else:
         await callback.answer("Запись отменена")
     logger.info(f"User {user_tg_id} RSVP -> {new_state}")
@@ -489,7 +489,7 @@ async def guest_list_callback(callback: types.CallbackQuery, bot: Bot):
         await callback.answer(EVENT_OFF_ALERT, show_alert=True)
         return
     if not await _can_view(user_tg_id):
-        await callback.answer("⚠️ Сначала добавьте анкету, чтобы посмотреть, кто будет на вечеринке 😉", show_alert=True)
+        await callback.answer("⚠️ Сначала добавьте анкету, чтобы посмотреть, кто будет на вечеринке", show_alert=True)
         return
 
     guests = await get_event_guests()
@@ -535,7 +535,7 @@ def _collab_filter_text(selected: list) -> str:
     chosen = labels(selected, OCCUPATIONS_PLAIN) if selected else "ничего"
     return (
         "🤝 **Кого ищем?**\n\n"
-        "Выбери одну или несколько категорий, или покажи всех.\n\n"
+        "Выбери одну или несколько категорий, или жми «Показать всех»\n\n"
         f"**Выбрано:** {chosen}"
     )
 
