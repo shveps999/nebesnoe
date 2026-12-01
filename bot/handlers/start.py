@@ -1,4 +1,5 @@
 import asyncio
+import html
 import logging
 import re
 from aiogram import Router, F, types, Bot
@@ -23,7 +24,9 @@ from bot.categories import (
     parse_keys, labels
 )
 from bot.settings import is_event_enabled, get_event_label, get_menu_media
-from bot.announce_db import get_announce_messages, clear_announce_messages
+from bot.announce_db import (
+    get_announce_messages, clear_announce_messages, mark_announces_clicked
+)
 from bot.menu_media import (
     get_menu_media_message, clear_menu_media_message
 )
@@ -339,6 +342,9 @@ async def announce_go_callback(callback: types.CallbackQuery, bot: Bot):
     await _drop_menu_media(bot, user_tg_id)
     await _drop_notice(bot, user_tg_id)
 
+    # запустили суточный таймер: через 24 ч анонс удалит фоновая задача
+    await mark_announces_clicked(user_tg_id)
+
 
 @router.callback_query(F.data == "announce_menu")
 async def announce_menu_callback(callback: types.CallbackQuery, bot: Bot, state: FSMContext):
@@ -360,7 +366,8 @@ async def announce_menu_callback(callback: types.CallbackQuery, bot: Bot, state:
         except Exception:
             pass
     if announce_ids:
-        await clear_announce_messages(user_tg_id)
+        # анонс остаётся без кнопок ещё на сутки, потом его удалит фоновая задача
+        await mark_announces_clicked(user_tg_id)
     try:
         await callback.message.edit_reply_markup(reply_markup=None)
     except Exception:
@@ -424,18 +431,25 @@ async def rsvp_manage_callback(callback: types.CallbackQuery, bot: Bot):
 # КАРТОЧКИ
 # ============================================
 
-def _card_caption(p, idx, total, word="Анкета"):
-    occ = labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN)
-    look = labels(parse_keys(p.get('looking')), LOOKING_PLAIN)
-    tg_line = f"\n\n🔗 Тг: {p['tg_username']}" if p.get('tg_username') else ""
+def _card_caption(p, idx, total, word="Анкета", show_counter=True):
+    """HTML-подпись карточки: имя жирное, счётчик курсивом без тире.
+
+    show_counter=False — для стены гостей (там счётчик не нужен).
+    Весь пользовательский текст экранируется.
+    """
+    name = html.escape(str(p.get('name') or ''))
+    occ = html.escape(labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN))
+    look = html.escape(labels(parse_keys(p.get('looking')), LOOKING_PLAIN))
+    tg_line = f"\n\n🔗 Тг: {html.escape(p['tg_username'])}" if p.get('tg_username') else ""
     works = display_portfolio_url(p.get('portfolio_url'))
-    works_line = f"\n🎨 Работы: {works}" if works else ""
+    works_line = f"\n🎨 Работы: {html.escape(works)}" if works else ""
+    counter = f"\n\n<i>{word} {idx + 1} из {total}</i>" if show_counter else ""
     return (
-        f"{p['name']}\n\n"
+        f"<b>{name}</b>\n\n"
         f"{occ}\n\n"
         f"🔍 Ищу: {look}"
-        f"{tg_line}{works_line}\n\n"
-        f"— {word} {idx + 1} из {total} —"
+        f"{tg_line}{works_line}"
+        f"{counter}"
     )
 
 
@@ -445,15 +459,15 @@ async def _send_profile_message(bot: Bot, user_tg_id: int, p: dict, caption: str
         if fid:
             try:
                 return await bot.send_photo(chat_id=user_tg_id, photo=fid, caption=caption,
-                                            parse_mode=None, reply_markup=kb)
+                                            parse_mode="HTML", reply_markup=kb)
             except TelegramBadRequest:
                 pass
         msg = await bot.send_photo(chat_id=user_tg_id, photo=URLInputFile(p['photo_url']),
-                                   caption=caption, parse_mode=None, reply_markup=kb)
+                                   caption=caption, parse_mode="HTML", reply_markup=kb)
         if msg.photo:
             await update_photo_file_id(p['id'], msg.photo[-1].file_id)
         return msg
-    return await bot.send_message(chat_id=user_tg_id, text=caption, parse_mode=None,
+    return await bot.send_message(chat_id=user_tg_id, text=caption, parse_mode="HTML",
                                   disable_web_page_preview=True, reply_markup=kb)
 
 
@@ -469,7 +483,7 @@ async def _send_guest_wall(bot: Bot, user_tg_id: int, guests: list):
     sent_ids = []
     total = len(guests)
     for idx, p in enumerate(guests):
-        caption = _card_caption(p, idx, total, word="Гость")
+        caption = _card_caption(p, idx, total, word="Гость", show_counter=False)
         kb = get_refresh_keyboard() if idx == total - 1 else None
         msg = await _send_profile_message(bot, user_tg_id, p, caption, kb=kb)
         sent_ids.append(msg.message_id)
@@ -669,12 +683,12 @@ async def card_nav_callback(callback: types.CallbackQuery, bot: Bot, state: FSMC
         if msg_is_photo:
             fid = p.get('photo_file_id')
             media = InputMediaPhoto(media=fid or URLInputFile(p['photo_url']),
-                                    caption=caption, parse_mode=None)
+                                    caption=caption, parse_mode="HTML")
             res = await callback.message.edit_media(media=media, reply_markup=kb)
             if not fid and isinstance(res, types.Message) and res.photo:
                 await update_photo_file_id(p['id'], res.photo[-1].file_id)
         else:
-            await callback.message.edit_text(caption, parse_mode=None,
+            await callback.message.edit_text(caption, parse_mode="HTML",
                                              disable_web_page_preview=True, reply_markup=kb)
     except TelegramBadRequest as e:
         if "message is not modified" in str(e).lower():
