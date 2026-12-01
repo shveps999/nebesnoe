@@ -6,10 +6,13 @@ from aiogram.filters import Command
 from bot.config import ADMIN_ID
 from bot.database import (
     get_profile_by_id, get_all_profiles, update_profile_photo,
-    get_user_last_message, save_user_message
+    get_user_last_message, save_user_message,
+    get_profile_by_tg_id, set_event_going, get_event_guests
 )
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
 from bot.keyboards import get_cancel_keyboard, get_main_menu_inline
+from bot.settings import get_event_label, is_event_enabled
+from bot.user_reset import find_tg_id_by_username
 from bot.handlers.start import send_menu_message, send_main_menu, delete_message_safe
 
 logger = logging.getLogger(__name__)
@@ -20,17 +23,8 @@ class AdminPhotoForm(StatesGroup):
     photo = State()
 
 
-@router.message(Command("profiles"), F.from_user.id == ADMIN_ID)
-async def cmd_profiles(message: types.Message):
-    profiles = await get_all_profiles()
-    if not profiles:
-        await message.answer("Анкет пока нет.", parse_mode=None)
-        return
-    lines = ["📋 Анкеты: статус · ID · имя · ник"]
-    for p in profiles:
-        status = "✅" if p['status'] == 'approved' else ("⏳" if p['status'] == 'pending' else "❓")
-        username = p.get('tg_username') or "—"
-        lines.append(f"{status} #{p['id']} · {p['name']} · {username}")
+async def _send_lines(message: types.Message, lines: list):
+    """Отправить список сообщений, режа по 3500 символов."""
     chunk, size = [], 0
     for line in lines:
         if chunk and size + len(line) + 1 > 3500:
@@ -41,6 +35,162 @@ async def cmd_profiles(message: types.Message):
     if chunk:
         await message.answer("\n".join(chunk), parse_mode=None)
 
+
+@router.message(Command("profiles"), F.from_user.id == ADMIN_ID)
+async def cmd_profiles(message: types.Message):
+    profiles = await get_all_profiles()
+    if not profiles:
+        await message.answer("Анкет пока нет.", parse_mode=None)
+        return
+
+    try:
+        going_ids = {p['id'] for p in await get_event_guests()}
+    except Exception as e:
+        logger.warning(f"profiles: не удалось получить список гостей: {e}")
+        going_ids = set()
+
+    lines = ["📋 Анкеты: статус · ID · имя · ник   (⭐️ = идёт на вечеринку)"]
+    for p in profiles:
+        status = "✅" if p['status'] == 'approved' else ("⏳" if p['status'] == 'pending' else "❓")
+        username = p.get('tg_username') or "—"
+        mark = " ⭐️" if p['id'] in going_ids else ""
+        lines.append(f"{status} #{p['id']} · {p['name']} · {username}{mark}")
+    await _send_lines(message, lines)
+
+
+@router.message(Command("guests"), F.from_user.id == ADMIN_ID)
+async def cmd_guests(message: types.Message):
+    """Кто идёт на вечеринку — с ID анкет, чтобы удобно ставить/снимать флаг."""
+    label = get_event_label()
+    try:
+        guests = await get_event_guests()
+    except Exception as e:
+        logger.error(f"guests: {e}")
+        await message.answer("❌ Не удалось получить список гостей. Смотри logs/bot.log", parse_mode=None)
+        return
+
+    if not guests:
+        await message.answer(f"На вечеринку {label} пока никто не записан.", parse_mode=None)
+        return
+
+    lines = [f"⭐️ Идут на вечеринку {label} — {len(guests)}:"]
+    for p in guests:
+        username = p.get('tg_username') or "—"
+        lines.append(f"#{p['id']} · {p['name']} · {username}")
+    lines.append("")
+    lines.append("Снять отметку: /notgoing <ID>")
+    await _send_lines(message, lines)
+
+
+# ============================================
+# /going и /notgoing — ручная отметка «иду»
+# ============================================
+
+@router.message(Command("going", "notgoing"), F.from_user.id == ADMIN_ID)
+async def cmd_going(message: types.Message, bot: Bot):
+    """/going <ID|@ник> — поставить флажок «иду», /notgoing — снять."""
+    parts = (message.text or "").split()
+    cmd = parts[0].lstrip("/").split("@")[0].lower() if parts else "going"
+    want = (cmd == "going")
+
+    if len(parts) < 2 or not parts[1].strip():
+        await message.answer(
+            "⭐️ **Флажок «иду на вечеринку»**\n\n"
+            "`/going 12` — отметить, что человек идёт\n"
+            "`/notgoing 12` — снять отметку\n\n"
+            "Вместо ID можно ник: `/going @username`\n"
+            "ID смотри в /profiles, список идущих — /guests\n\n"
+            "Человеку придёт уведомление и обновится меню, "
+            "чтобы кнопка не рассинхронилась с базой.",
+            parse_mode="Markdown"
+        )
+        return
+
+    arg = parts[1].strip()
+    if len(parts) > 2 and parts[2].strip().lower() in ("off", "нет", "0", "снять"):
+        want = False
+
+    if arg.lstrip("-").isdigit():
+        profile = await get_profile_by_id(int(arg))
+    else:
+        target_id = await find_tg_id_by_username(arg)
+        profile = await get_profile_by_tg_id(target_id) if target_id else None
+
+    if not profile:
+        await message.answer(
+            f"❌ Анкета «{arg}» не найдена.\n"
+            f"Список: /profiles (по нику ищет только среди анкет).",
+            parse_mode=None
+        )
+        return
+
+    if profile['status'] != 'approved':
+        await message.answer(
+            f"⚠️ Анкета #{profile['id']} ({profile['name']}) ещё на модерации.\n\n"
+            f"Сначала одобри её: в список гостей попадают только опубликованные анкеты.",
+            parse_mode=None
+        )
+        return
+
+    label = get_event_label()
+    was = bool(profile['is_going_to_event'])
+
+    await set_event_going(profile['tg_id'], want)
+
+    # проверяем, что реально записалось
+    fresh = await get_profile_by_id(profile['id'])
+    now = bool(fresh['is_going_to_event']) if fresh else want
+
+    # пересобираем меню пользователя: иначе у него останется старая кнопка,
+    # и нажатие «Записаться» сработает как переключатель и снимет флаг
+    if want:
+        notice = (
+            f"⭐️ Организатор отметил тебя в списке гостей на {label}.\n\n"
+            f"Если планы поменялись — жми «Я иду · отменить запись» в меню."
+        )
+    else:
+        notice = (
+            f"Организатор снял твою запись на вечеринку {label}.\n\n"
+            f"Если всё ещё идёшь — жми «⚡️ Записаться» в меню."
+        )
+
+    notified = True
+    try:
+        await send_menu_message(bot, profile['tg_id'], notice, parse_mode=None)
+    except Exception as e:
+        notified = False
+        logger.warning(f"going: не удалось обновить меню {profile['tg_id']}: {e}")
+
+    try:
+        guests_count = len(await get_event_guests())
+    except Exception:
+        guests_count = "?"
+
+    if now == want:
+        head = ("✅" if want else "➖")
+        state_txt = "идёт на вечеринку" if want else "не идёт на вечеринку"
+        extra = " (уже было так)" if was == now else ""
+    else:
+        head = "⚠️"
+        state_txt = "флаг не изменился, смотри logs/bot.log"
+        extra = ""
+
+    lines = [
+        f"{head} {profile['name']} (#{profile['id']}) — {state_txt} {label}{extra}",
+        f"Гостей сейчас: {guests_count}",
+    ]
+    if not notified:
+        lines.append("⚠️ Уведомление человеку не доставлено (мог заблокировать бота) — флаг сохранён.")
+    if not is_event_enabled():
+        lines.append("🌙 Ивент выключен: флаг сохранён, кнопки появятся после /event_on.")
+
+    await message.answer("\n".join(lines), parse_mode=None)
+    logger.info(f"Admin {message.from_user.id} set going={want} for profile {profile['id']} (was {was})")
+
+
+# ============================================
+# /setphoto — замена фото анкеты
+# ============================================
 
 @router.message(Command("setphoto"), F.from_user.id == ADMIN_ID)
 async def cmd_setphoto(message: types.Message, state: FSMContext):
@@ -82,6 +232,7 @@ async def admin_setphoto_photo(message: types.Message, state: FSMContext, bot: B
     profile_id = data.get('setphoto_profile_id')
     old_url = data.get('setphoto_old_url')
     last_msg_id = data.get('last_message_id')
+
     if last_msg_id:
         await delete_message_safe(bot, message.from_user.id, last_msg_id)
 
