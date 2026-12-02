@@ -207,7 +207,7 @@ def get_event_question_keyboard():
     """Показывается только при включённом ивенте (/event_on)."""
     b = InlineKeyboardBuilder()
     b.button(text="⚡️ Иду", callback_data="newprofile:go")
-    b.button(text="🙅 Не иду", callback_data="newprofile:skip")
+    b.button(text="✖️ Не иду", callback_data="newprofile:skip")
     b.adjust(2)
     b.row(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_process"))
     return b.as_markup()
