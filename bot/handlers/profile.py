@@ -8,7 +8,8 @@ from aiogram.types import URLInputFile
 from aiogram.exceptions import TelegramBadRequest
 from bot.keyboards import (
     get_cancel_keyboard, get_manage_profile_keyboard,
-    get_confirm_delete_keyboard, get_moderation_keyboard, get_multiselect_keyboard
+    get_confirm_delete_keyboard, get_moderation_keyboard, get_multiselect_keyboard,
+    get_event_question_keyboard
 )
 from bot.database import (
     add_profile, update_profile, get_profile_by_tg_id, delete_profile_by_tg_id,
@@ -16,6 +17,7 @@ from bot.database import (
 )
 from bot.config import ADMIN_ID, MODERATION_CHAT_ID
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
+from bot.settings import is_event_enabled, get_event_label
 from bot.categories import OCCUPATIONS, LOOKING, OCCUPATIONS_PLAIN, LOOKING_PLAIN, parse_keys, labels
 from bot.handlers.start import (
     send_menu_message, send_main_menu, delete_message_safe,
@@ -41,6 +43,7 @@ class ProfileForm(StatesGroup):
     tg_username = State()
     portfolio = State()
     photo = State()
+    event = State()
 
 
 class EditForm(StatesGroup):
@@ -521,17 +524,22 @@ async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
         await state.clear()
         return
 
-    profile_id = await add_profile(
-        tg_id=message.from_user.id, name=data['name'],
-        occupations=data['occupations'], looking=data['looking'],
-        tg_username=data.get('tg_username'), photo_url=photo_url,
-        portfolio_url=data.get('portfolio_url'), photo_file_id=photo_id
-    )
-    await send_menu_message(bot, message.from_user.id,
-                            "**Мы получили все данные и скоро опубликуем анкету в общем списке**")
-    await state.clear()
-    await notify_moderation(bot, message.from_user.id, data, photo_url, profile_id, is_edit=False)
-    logger.info(f"Profile {profile_id} submitted by user {message.from_user.id}")
+    # Новая анкета. Если ивент включён — последний вопрос про участие,
+    # анкету создаём только после ответа.
+    if is_event_enabled():
+        await state.update_data(photo_url=photo_url, photo_file_id=photo_id)
+        msg = await message.answer(
+            f"⚡️ **Идёшь на вечеринку {escape_markdown(get_event_label())}?**\n\n"
+            f"Если да — после одобрения анкеты ты сразу окажешься в списке гостей "
+            f"«Кто будет на вечеринке».\n"
+            f"Если нет — анкета будет только в сообществе, записаться можно позже из меню.",
+            parse_mode="Markdown", reply_markup=get_event_question_keyboard()
+        )
+        await state.update_data(last_message_id=msg.message_id)
+        await state.set_state(ProfileForm.event)
+        return
+
+    await _finish_new_profile(bot, message.from_user.id, state, photo_url, photo_id, going=False)
 
 
 @router.message(StateFilter(ProfileForm.photo, EditForm.photo))
@@ -550,6 +558,71 @@ async def process_photo_not_photo(message: types.Message, state: FSMContext, bot
     await state.update_data(last_message_id=msg.message_id)
 
 
+async def _finish_new_profile(bot: Bot, user_tg_id: int, state: FSMContext,
+                              photo_url: str, photo_id: str, going: bool):
+    """Создаёт анкету после последнего шага и отправляет её на модерацию.
+
+    Флаг «иду» уходит в INSERT сразу: пока анкета pending, в списке гостей
+    её не видно, а после одобрения она попадает туда автоматически.
+    """
+    data = await state.get_data()
+    profile_id = await add_profile(
+        tg_id=user_tg_id, name=data['name'],
+        occupations=data['occupations'], looking=data['looking'],
+        tg_username=data.get('tg_username'), photo_url=photo_url,
+        portfolio_url=data.get('portfolio_url'), photo_file_id=photo_id,
+        is_going_to_event=going
+    )
+    await send_menu_message(bot, user_tg_id,
+                            "**Мы получили все данные и скоро опубликуем анкету в общем списке**")
+    if is_event_enabled():
+        data['is_going_to_event'] = going
+    await state.clear()
+    await notify_moderation(bot, user_tg_id, data, photo_url, profile_id, is_edit=False)
+    logger.info(f"Profile {profile_id} submitted by user {user_tg_id} (going={going})")
+
+
+@router.callback_query(StateFilter(ProfileForm.event), F.data.startswith("newprofile:"))
+async def process_event_choice(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
+    user_tg_id = callback.from_user.id
+    # если ивент успели выключить, пока человек отвечал, — не записываем
+    going = callback.data.split(":", 1)[1] == "go" and is_event_enabled()
+
+    data = await state.get_data()
+    if data.get('last_message_id'):
+        await delete_message_safe(bot, user_tg_id, data['last_message_id'])
+
+    photo_url = data.get('photo_url')
+    photo_id = data.get('photo_file_id')
+    if not photo_url or not data.get('name'):
+        await state.clear()
+        await send_menu_message(bot, user_tg_id,
+                                "❌ Данные анкеты потерялись, заполни заново.", parse_mode=None)
+        await callback.answer()
+        return
+
+    await callback.answer("⚡️ Принято, увидимся на вечеринке!" if going else "Принято")
+    await _finish_new_profile(bot, user_tg_id, state, photo_url, photo_id, going)
+
+
+@router.message(StateFilter(ProfileForm.event))
+async def process_event_choice_not_button(message: types.Message, state: FSMContext, bot: Bot):
+    """На последнем шаге ждём кнопку, а не текст/фото."""
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    data = await state.get_data()
+    if data.get('last_message_id'):
+        await delete_message_safe(bot, message.from_user.id, data['last_message_id'])
+    msg = await message.answer(
+        f"⚡️ **Идёшь на вечеринку {escape_markdown(get_event_label())}?**\n\n"
+        f"Нажми одну из кнопок ниже.",
+        parse_mode="Markdown", reply_markup=get_event_question_keyboard()
+    )
+    await state.update_data(last_message_id=msg.message_id)
+
+
 async def notify_moderation(bot: Bot, user_id: int, data: dict, photo_url: str,
                             profile_id: int, is_edit: bool) -> bool:
     safe_name = escape_markdown(data['name'])
@@ -559,6 +632,10 @@ async def notify_moderation(bot: Bot, user_id: int, data: dict, photo_url: str,
     safe_tg = escape_markdown(tg_username) if tg_username else None
     tg_line = f"\n🔗 Тг: {safe_tg}" if safe_tg else ""
     works_line = get_works_line(data)
+    going = data.get('is_going_to_event')
+    going_line = ""
+    if going is not None:
+        going_line = f"\n⚡️ **На вечеринку:** {'идёт' if going else 'не идёт'}"
     title = "✏️ **Изменения анкеты на модерацию!**" if is_edit else "🔔 **Новая анкета на модерацию!**"
 
     text = (
@@ -568,7 +645,7 @@ async def notify_moderation(bot: Bot, user_id: int, data: dict, photo_url: str,
         f"📛 **Имя:** {safe_name}\n"
         f"🎭 **Деятельность:** {safe_occ}\n"
         f"🔍 **Ищет:** {safe_look}"
-        f"{tg_line}{works_line}\n\n"
+        f"{tg_line}{works_line}{going_line}\n\n"
         f"⏳ **Статус:** На модерации"
     )
 
