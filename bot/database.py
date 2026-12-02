@@ -102,18 +102,24 @@ async def init_db():
 
 
 async def add_profile(tg_id, name, occupations, looking, tg_username, photo_url,
-                      portfolio_url=None, photo_file_id=None):
+                      portfolio_url=None, photo_file_id=None, is_going_to_event=False):
+    """Создаёт анкету на модерации.
+
+    is_going_to_event пишется сразу: пока статус pending, в списке гостей
+    анкету не видно; после одобрения она попадает туда автоматически.
+    """
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
             await cur.execute("DELETE FROM profiles WHERE tg_id = %s", (tg_id,))
             await cur.execute(
-                "INSERT INTO profiles (tg_id, name, occupations, looking, tg_username, portfolio_url, photo_url, photo_file_id, status) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending')",
+                "INSERT INTO profiles (tg_id, name, occupations, looking, tg_username, portfolio_url, photo_url, photo_file_id, is_going_to_event, status) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending')",
                 (tg_id, name,
                  json.dumps(occupations, ensure_ascii=False),
                  json.dumps(looking, ensure_ascii=False),
-                 tg_username, portfolio_url, photo_url, photo_file_id)
+                 tg_username, portfolio_url, photo_url, photo_file_id,
+                 bool(is_going_to_event))
             )
             await conn.commit()
             profile_id = cur.lastrowid
