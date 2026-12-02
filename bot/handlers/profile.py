@@ -528,11 +528,11 @@ async def process_photo(message: types.Message, state: FSMContext, bot: Bot):
     # анкету создаём только после ответа.
     if is_event_enabled():
         await state.update_data(photo_url=photo_url, photo_file_id=photo_id)
+        label = escape_markdown(get_event_label())
         msg = await message.answer(
-            f"⚡️ **Идёшь на вечеринку {escape_markdown(get_event_label())}?**\n\n"
-            f"Если да — после одобрения анкеты ты сразу окажешься в списке гостей "
-            f"«Кто будет на вечеринке».\n"
-            f"Если нет — анкета будет только в сообществе, записаться можно позже из меню.",
+            f"**Идёшь на вечеринку {label}?**\n\n"
+            f"⚡️ Иду - после публикации анкеты ты сразу окажешься в списке гостей {label}\n"
+            f"✖️ Не иду - анкета будет только в сообществе, записаться можно позже из меню",
             parse_mode="Markdown", reply_markup=get_event_question_keyboard()
         )
         await state.update_data(last_message_id=msg.message_id)
