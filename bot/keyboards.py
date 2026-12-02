@@ -197,3 +197,17 @@ def get_wipe_confirm_keyboard(target_id):
     b.button(text="⚠️ Да, стереть", callback_data=f"wipe_confirm:{target_id}")
     b.adjust(2)
     return b.as_markup()
+
+
+# ============================================
+# ПОСЛЕДНИЙ ШАГ НОВОЙ АНКЕТЫ: идёшь на вечеринку?
+# ============================================
+
+def get_event_question_keyboard():
+    """Показывается только при включённом ивенте (/event_on)."""
+    b = InlineKeyboardBuilder()
+    b.button(text="⚡️ Иду", callback_data="newprofile:go")
+    b.button(text="🙅 Не иду", callback_data="newprofile:skip")
+    b.adjust(2)
+    b.row(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_process"))
+    return b.as_markup()
