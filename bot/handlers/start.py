@@ -446,14 +446,14 @@ def _card_caption(p, idx, total, word="Анкета", show_counter=True):
     occ = labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN)
     occ = html.escape(occ[:1].upper() + occ[1:])   # первая категория — с большой буквы
     look = html.escape(labels(parse_keys(p.get('looking')), LOOKING_PLAIN))
-    tg_line = f"\n\n🔗 Тг: {html.escape(p['tg_username'])}" if p.get('tg_username') else ""
+    tg_line = f"\n\n🔗 TG: {html.escape(p['tg_username'])}" if p.get('tg_username') else ""
     works = display_portfolio_url(p.get('portfolio_url'))
-    works_line = f"\n🎨 Работы: {html.escape(works)}" if works else ""
+    works_line = f"\n🪄️ Работы: {html.escape(works)}" if works else ""
     counter = f"\n\n<i>{word} {idx + 1} из {total}</i>" if show_counter else ""
     return (
         f"<b>{name}</b>\n\n"
         f"{occ}\n\n"
-        f"🔍 Ищу: {look}"
+        f"🔎 Ищу: {look}"
         f"{tg_line}{works_line}"
         f"{counter}"
     )
