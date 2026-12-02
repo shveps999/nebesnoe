@@ -443,7 +443,8 @@ def _card_caption(p, idx, total, word="Анкета", show_counter=True):
     Весь пользовательский текст экранируется.
     """
     name = html.escape(str(p.get('name') or ''))
-    occ = html.escape(labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN))
+    occ = labels(parse_keys(p.get('occupations')), OCCUPATIONS_PLAIN)
+    occ = html.escape(occ[:1].upper() + occ[1:])   # первая категория — с большой буквы
     look = html.escape(labels(parse_keys(p.get('looking')), LOOKING_PLAIN))
     tg_line = f"\n\n🔗 Тг: {html.escape(p['tg_username'])}" if p.get('tg_username') else ""
     works = display_portfolio_url(p.get('portfolio_url'))
