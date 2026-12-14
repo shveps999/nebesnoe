@@ -7,7 +7,7 @@ from bot.config import ADMIN_ID
 from bot.database import (
     get_profile_by_id, get_all_profiles, update_profile_photo,
     get_user_last_message, save_user_message,
-    get_profile_by_tg_id, set_event_going, get_event_guests
+    get_profile_by_tg_id, set_event_going, get_event_guests, set_profile_rating
 )
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
 from bot.keyboards import get_cancel_keyboard, get_main_menu_inline
@@ -49,12 +49,14 @@ async def cmd_profiles(message: types.Message):
         logger.warning(f"profiles: не удалось получить список гостей: {e}")
         going_ids = set()
 
-    lines = ["📋 Анкеты: статус · ID · имя · ник   (⭐️ = идёт на вечеринку)"]
+    lines = ["📋 Анкеты: статус · ID · имя · ник   (⭐️ = идёт, ★N = рейтинг)"]
     for p in profiles:
         status = "✅" if p['status'] == 'approved' else ("⏳" if p['status'] == 'pending' else "❓")
         username = p.get('tg_username') or "—"
         mark = " ⭐️" if p['id'] in going_ids else ""
-        lines.append(f"{status} #{p['id']} · {p['name']} · {username}{mark}")
+        rating = int(p.get('rating') or 0)
+        rate = f" · ★{rating}" if rating else ""
+        lines.append(f"{status} #{p['id']} · {p['name']} · {username}{mark}{rate}")
     await _send_lines(message, lines)
 
 
@@ -186,6 +188,62 @@ async def cmd_going(message: types.Message, bot: Bot):
 
     await message.answer("\n".join(lines), parse_mode=None)
     logger.info(f"Admin {message.from_user.id} set going={want} for profile {profile['id']} (was {was})")
+
+
+# ============================================
+# /rate — внутренний рейтинг анкеты (тихо)
+# ============================================
+
+@router.message(Command("rate"), F.from_user.id == ADMIN_ID)
+async def cmd_rate(message: types.Message):
+    """/rate <ID анкеты> <0..100> — внутренний рейтинг для ранжирования списков.
+
+    Тихая операция: пользователю ничего не отправляется, меню не пересобирается.
+    """
+    parts = (message.text or "").split()
+    if len(parts) < 3:
+        await message.answer(
+            "★ **Внутренний рейтинг анкеты**\n\n"
+            "`/rate 17 85` — поставить рейтинг 85\n"
+            "`/rate 17 0` — сбросить\n\n"
+            "Диапазон 0–100. ID смотри в /profiles.\n\n"
+            "Влияет только на порядок анкет:\n"
+            "• «Смотреть сообщество» — высокий рейтинг первым\n"
+            "• «Кто будет на вечеринке» — высокий рейтинг последним\n\n"
+            "Пользователю ничего не приходит, в карточке рейтинг не показывается.",
+            parse_mode="Markdown"
+        )
+        return
+
+    pid_raw, val_raw = parts[1], parts[2]
+    if not pid_raw.lstrip("-").isdigit() or not val_raw.lstrip("-").isdigit():
+        await message.answer("❌ Нужно два числа: /rate <ID> <0–100>", parse_mode=None)
+        return
+
+    profile_id = int(pid_raw)
+    value = int(val_raw)
+    if not 0 <= value <= 100:
+        await message.answer("❌ Рейтинг должен быть от 0 до 100.", parse_mode=None)
+        return
+
+    profile = await get_profile_by_id(profile_id)
+    if not profile:
+        await message.answer(f"❌ Анкета #{profile_id} не найдена. Список: /profiles", parse_mode=None)
+        return
+
+    old = int(profile.get('rating') or 0)
+    await set_profile_rating(profile_id, value)
+
+    fresh = await get_profile_by_id(profile_id)
+    now = int(fresh.get('rating') or 0) if fresh else value
+
+    await message.answer(
+        f"★ Анкета #{profile_id} ({profile['name']}): рейтинг {old} → {now}\n"
+        f"Порядок обновится при следующем открытии списка.\n"
+        f"Пользователю ничего не отправлено.",
+        parse_mode=None
+    )
+    logger.info(f"Admin {message.from_user.id} set rating={value} for profile {profile_id} (was {old})")
 
 
 # ============================================
