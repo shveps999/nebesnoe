@@ -6,7 +6,7 @@ from logging.handlers import RotatingFileHandler
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
 from bot.config import BOT_TOKEN, ADMIN_ID
-from bot.database import init_db, user_has_consented
+from bot.database import init_db, user_has_consented, refresh_all_ratings
 from bot.announce_db import get_expired_announces, remove_announce_message
 from bot.handlers import start, profile, admin, admin_photo, admin_stats
 from bot.handlers.start import send_main_menu, show_consent_flow
@@ -43,6 +43,10 @@ root_logger.info("=== БОТ ЗАПУЩЕН ===")
 # Как часто проверять истёкшие анонсы (секунды)
 ANNOUNCE_SWEEP_INTERVAL = 600
 
+# Как часто пересчитывать авторейтинг (секунды). Раз в сутки — чтобы
+# свежесть анкет затухала сама, без ручного /rescore.
+RATING_SWEEP_INTERVAL = 86400
+
 
 async def _sweep_expired_announces(bot: Bot) -> int:
     """Удалить анонсы, у которых прошли сутки после нажатия кнопки."""
@@ -73,12 +77,31 @@ async def announce_sweeper(bot: Bot):
             root_logger.warning(f"Announce sweeper: {e}")
 
 
+async def rating_sweeper():
+    """Фоновая задача: раз в сутки пересчитывает авторейтинг (затухание свежести)."""
+    while True:
+        await asyncio.sleep(RATING_SWEEP_INTERVAL)
+        try:
+            changed = await refresh_all_ratings()
+            if changed:
+                root_logger.info(f"Rating sweeper: пересчитано анкет: {changed}")
+        except Exception as e:
+            root_logger.warning(f"Rating sweeper: {e}")
+
+
 async def main():
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
 
     await init_db()
     root_logger.info("База данных инициализирована")
+
+    # сразу проставляем рейтинги, чтобы не ждать сутки после деплоя
+    try:
+        changed = await refresh_all_ratings()
+        root_logger.info(f"Рейтинги пересчитаны при старте: изменено {changed}")
+    except Exception as e:
+        root_logger.warning(f"Не удалось пересчитать рейтинги при старте: {e}")
 
     dp.include_router(start.router)
     dp.include_router(profile.router)
@@ -102,11 +125,13 @@ async def main():
         root_logger.info(f"User {user_tg_id} pressed /start")
 
     sweeper_task = asyncio.create_task(announce_sweeper(bot))
+    rating_task = asyncio.create_task(rating_sweeper())
     root_logger.info("Бот запущен и готов к работе...")
     try:
         await dp.start_polling(bot)
     finally:
         sweeper_task.cancel()
+        rating_task.cancel()
 
 if __name__ == "__main__":
     try:
