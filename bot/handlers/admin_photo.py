@@ -7,8 +7,10 @@ from bot.config import ADMIN_ID
 from bot.database import (
     get_profile_by_id, get_all_profiles, update_profile_photo,
     get_user_last_message, save_user_message,
-    get_profile_by_tg_id, set_event_going, get_event_guests, set_profile_rating
+    get_profile_by_tg_id, set_event_going, get_event_guests,
+    set_profile_rating, release_profile_rating, refresh_all_ratings
 )
+from bot.scoring import rating_breakdown, compute_rating, MAX_AUTO, FRESH_FULL_DAYS, FRESH_ZERO_DAYS
 from bot.s3_storage import upload_photo_to_s3, delete_photo_from_s3
 from bot.keyboards import get_cancel_keyboard, get_main_menu_inline
 from bot.settings import get_event_label, is_event_enabled
@@ -49,13 +51,14 @@ async def cmd_profiles(message: types.Message):
         logger.warning(f"profiles: не удалось получить список гостей: {e}")
         going_ids = set()
 
-    lines = ["📋 Анкеты: статус · ID · имя · ник   (⭐️ = идёт, ★N = рейтинг)"]
+    lines = ["📋 Анкеты: статус · ID · имя · ник   (⭐️ = идёт, ★N = рейтинг, 📌 = вручную)"]
     for p in profiles:
         status = "✅" if p['status'] == 'approved' else ("⏳" if p['status'] == 'pending' else "❓")
         username = p.get('tg_username') or "—"
         mark = " ⭐️" if p['id'] in going_ids else ""
         rating = int(p.get('rating') or 0)
-        rate = f" · ★{rating}" if rating else ""
+        pin = "📌" if p.get('rating_manual') else ""
+        rate = f" · ★{rating}{pin}"
         lines.append(f"{status} #{p['id']} · {p['name']} · {username}{mark}{rate}")
     await _send_lines(message, lines)
 
@@ -78,7 +81,8 @@ async def cmd_guests(message: types.Message):
     lines = [f"⭐️ Идут на вечеринку {label} — {len(guests)}:"]
     for p in guests:
         username = p.get('tg_username') or "—"
-        lines.append(f"#{p['id']} · {p['name']} · {username}")
+        rating = int(p.get('rating') or 0)
+        lines.append(f"#{p['id']} · {p['name']} · {username} · ★{rating}")
     lines.append("")
     lines.append("Снять отметку: /notgoing <ID>")
     await _send_lines(message, lines)
@@ -181,6 +185,9 @@ async def cmd_going(message: types.Message, bot: Bot):
         f"{head} {profile['name']} (#{profile['id']}) — {state_txt} {label}{extra}",
         f"Гостей сейчас: {guests_count}",
     ]
+    if fresh:
+        lines.append(f"Рейтинг: ★{int(fresh.get('rating') or 0)}"
+                     + (" 📌 (вручную)" if fresh.get('rating_manual') else ""))
     if not notified:
         lines.append("⚠️ Уведомление человеку не доставлено (мог заблокировать бота) — флаг сохранён.")
     if not is_event_enabled():
@@ -191,23 +198,59 @@ async def cmd_going(message: types.Message, bot: Bot):
 
 
 # ============================================
-# /rate — внутренний рейтинг анкеты (тихо)
+# /rate — рейтинг: разбор, ручная установка, возврат к автоматике
+# /rescore — пересчитать все незакреплённые анкеты
 # ============================================
+
+def _rating_report(profile: dict) -> str:
+    """Разбор рейтинга: что начислено и почему."""
+    auto = compute_rating(profile)
+    current = int(profile.get('rating') or 0)
+    manual = bool(profile.get('rating_manual'))
+
+    lines = [f"★ Анкета #{profile['id']} ({profile['name']})", ""]
+    if manual:
+        lines.append(f"Сейчас: ★{current} — поставлен вручную 📌")
+        lines.append(f"Автоматика насчитала бы: {auto}")
+    else:
+        lines.append(f"Сейчас: ★{current} — считается автоматически")
+    lines.append("")
+    lines.append("Из чего складывается автоматический рейтинг:")
+    for name, points, maximum in rating_breakdown(profile):
+        icon = "✅" if points == maximum else ("◐" if points else "➖")
+        lines.append(f"{icon} {name}: {points} из {maximum}")
+    lines.append("")
+    lines.append(f"Максимум автоматики: {MAX_AUTO}")
+    lines.append(f"Свежесть: полный балл {FRESH_FULL_DAYS} дней, затухает к {FRESH_ZERO_DAYS}-му.")
+    lines.append("")
+    if manual:
+        lines.append("Вернуть автоматике: /rate %s auto" % profile['id'])
+    else:
+        lines.append("Переопределить вручную: /rate %s 95" % profile['id'])
+    return "\n".join(lines)
+
 
 @router.message(Command("rate"), F.from_user.id == ADMIN_ID)
 async def cmd_rate(message: types.Message):
-    """/rate <ID анкеты> <0..100> — внутренний рейтинг для ранжирования списков.
-
-    Тихая операция: пользователю ничего не отправляется, меню не пересобирается.
-    """
+    """/rate <ID> — разбор рейтинга; /rate <ID> <0..100> — вручную; /rate <ID> auto — вернуть автоматике."""
     parts = (message.text or "").split()
-    if len(parts) < 3:
+
+    if len(parts) < 2 or not parts[1].strip():
         await message.answer(
-            "★ **Внутренний рейтинг анкеты**\n\n"
-            "`/rate 17 85` — поставить рейтинг 85\n"
-            "`/rate 17 0` — сбросить\n\n"
-            "Диапазон 0–100. ID смотри в /profiles.\n\n"
-            "Влияет только на порядок анкет:\n"
+            "★ **Рейтинг анкеты**\n\n"
+            "Считается автоматически:\n"
+            "• +35 есть ссылка на работы\n"
+            "• +15 есть ник для связи\n"
+            "• +10 идёт на вечеринку\n"
+            "• +15 ищет коллабу/проект/музыку/визуал\n"
+            f"• +10 свежесть (полный балл {FRESH_FULL_DAYS} дней, дальше затухает)\n"
+            f"Максимум автоматики: {MAX_AUTO}\n\n"
+            "**Команды:**\n"
+            "`/rate 17` — показать разбор рейтинга\n"
+            "`/rate 17 95` — поставить вручную (0–100) и закрепить 📌\n"
+            "`/rate 17 auto` — снять закрепление, вернуть автоматике\n"
+            "`/rescore` — пересчитать все незакреплённые анкеты\n\n"
+            "Рейтинг влияет только на порядок анкет:\n"
             "• «Смотреть сообщество» — высокий рейтинг первым\n"
             "• «Кто будет на вечеринке» — высокий рейтинг последним\n\n"
             "Пользователю ничего не приходит, в карточке рейтинг не показывается.",
@@ -215,35 +258,85 @@ async def cmd_rate(message: types.Message):
         )
         return
 
-    pid_raw, val_raw = parts[1], parts[2]
-    if not pid_raw.lstrip("-").isdigit() or not val_raw.lstrip("-").isdigit():
-        await message.answer("❌ Нужно два числа: /rate <ID> <0–100>", parse_mode=None)
+    raw_id = parts[1].strip()
+    if not raw_id.lstrip("-").isdigit():
+        await message.answer("❌ ID анкеты должен быть числом. Список: /profiles", parse_mode=None)
         return
 
-    profile_id = int(pid_raw)
-    value = int(val_raw)
-    if not 0 <= value <= 100:
-        await message.answer("❌ Рейтинг должен быть от 0 до 100.", parse_mode=None)
-        return
-
+    profile_id = int(raw_id)
     profile = await get_profile_by_id(profile_id)
     if not profile:
         await message.answer(f"❌ Анкета #{profile_id} не найдена. Список: /profiles", parse_mode=None)
         return
 
+    # /rate 17 — просто разбор
+    if len(parts) < 3 or not parts[2].strip():
+        await message.answer(_rating_report(profile), parse_mode=None)
+        return
+
+    value_raw = parts[2].strip().lower()
+
+    # /rate 17 auto — вернуть под автоматику
+    if value_raw in ("auto", "авто", "reset", "сброс"):
+        score = await release_profile_rating(profile_id)
+        fresh = await get_profile_by_id(profile_id)
+        shown = int(fresh.get('rating') or 0) if fresh else (score or 0)
+        await message.answer(
+            f"★ Анкета #{profile_id} ({profile['name']}) снова считается автоматически.\n"
+            f"Текущий рейтинг: ★{shown}\n"
+            f"Закрепление снято.",
+            parse_mode=None
+        )
+        logger.info(f"Admin {message.from_user.id} released rating of profile {profile_id} -> {shown}")
+        return
+
+    if not value_raw.lstrip("-").isdigit():
+        await message.answer(
+            "❌ Нужно число 0–100 или слово auto.\n"
+            "Пример: /rate 17 95   или   /rate 17 auto",
+            parse_mode=None
+        )
+        return
+
+    value = int(value_raw)
+    if not 0 <= value <= 100:
+        await message.answer("❌ Рейтинг должен быть от 0 до 100.", parse_mode=None)
+        return
+
     old = int(profile.get('rating') or 0)
     await set_profile_rating(profile_id, value)
-
     fresh = await get_profile_by_id(profile_id)
     now = int(fresh.get('rating') or 0) if fresh else value
+    auto = compute_rating(fresh or profile)
 
     await message.answer(
-        f"★ Анкета #{profile_id} ({profile['name']}): рейтинг {old} → {now}\n"
-        f"Порядок обновится при следующем открытии списка.\n"
+        f"★ Анкета #{profile_id} ({profile['name']}): рейтинг {old} → {now} 📌\n"
+        f"Закреплён вручную — автоматика его больше не пересчитывает.\n"
+        f"Автоматика насчитала бы: {auto}\n"
+        f"Вернуть автоматике: /rate {profile_id} auto\n"
+        f"Порядок обновится при следующем открытии списка. "
         f"Пользователю ничего не отправлено.",
         parse_mode=None
     )
     logger.info(f"Admin {message.from_user.id} set rating={value} for profile {profile_id} (was {old})")
+
+
+@router.message(Command("rescore"), F.from_user.id == ADMIN_ID)
+async def cmd_rescore(message: types.Message):
+    """Пересчитать авторейтинг всех незакреплённых анкет."""
+    try:
+        changed = await refresh_all_ratings()
+    except Exception as e:
+        logger.error(f"rescore: {e}", exc_info=True)
+        await message.answer(f"❌ Не удалось пересчитать: {e}", parse_mode=None)
+        return
+    await message.answer(
+        f"★ Пересчёт завершён.\n"
+        f"Изменилось анкет: {changed}\n"
+        f"Закреплённые вручную 📌 не тронуты.",
+        parse_mode=None
+    )
+    logger.info(f"Admin {message.from_user.id} rescored ratings, changed={changed}")
 
 
 # ============================================
