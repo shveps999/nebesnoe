@@ -156,10 +156,11 @@ def get_broadcast_cancel_keyboard():
     return b.as_markup()
 
 
-def get_broadcast_audience_keyboard(count_all, count_approved):
+def get_broadcast_audience_keyboard(count_all, count_approved, count_without=0):
     b = InlineKeyboardBuilder()
     b.button(text=f"👥 Всем ({count_all})", callback_data="broadcast_all")
     b.button(text=f"📋 Только с анкетой ({count_approved})", callback_data="broadcast_approved_only")
+    b.button(text=f"👤 Без анкеты ({count_without})", callback_data="broadcast_no_profile")
     b.button(text="🎯 По категориям", callback_data="broadcast_cats")
     b.button(text="❌ Отмена", callback_data="broadcast_cancel")
     b.adjust(1)
