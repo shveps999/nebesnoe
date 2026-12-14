@@ -1,6 +1,7 @@
 import json
 import aiomysql
 from bot.config import DB_CONFIG
+from bot.scoring import compute_rating
 
 _pool = None
 
@@ -55,6 +56,7 @@ async def init_db():
                         photo_file_id TEXT,
                         is_going_to_event BOOLEAN DEFAULT FALSE,
                         rating INT NOT NULL DEFAULT 0,
+                        rating_manual BOOLEAN DEFAULT FALSE,
                         status VARCHAR(50) DEFAULT 'pending',
                         admin_comment TEXT,
                         published_at TIMESTAMP NULL DEFAULT NULL,
@@ -69,9 +71,14 @@ async def init_db():
                 await cur.execute("ALTER TABLE profiles ADD COLUMN published_at TIMESTAMP NULL DEFAULT NULL")
             except Exception:
                 pass
-            # Миграция: внутренний рейтинг анкеты 0..100 (ранжирование списков)
+            # Миграция: рейтинг анкеты (ранжирование списков)
             try:
                 await cur.execute("ALTER TABLE profiles ADD COLUMN rating INT NOT NULL DEFAULT 0")
+            except Exception:
+                pass
+            # Миграция: замок «поставлено вручную» — автоматика такие анкеты не трогает
+            try:
+                await cur.execute("ALTER TABLE profiles ADD COLUMN rating_manual BOOLEAN DEFAULT FALSE")
             except Exception:
                 pass
             # Уже опубликованным анкетам проставляем дату по последнему обновлению
@@ -129,6 +136,7 @@ async def add_profile(tg_id, name, occupations, looking, tg_username, photo_url,
             )
             await conn.commit()
             profile_id = cur.lastrowid
+    await refresh_profile_rating(profile_id)
     return profile_id
 
 
@@ -146,6 +154,7 @@ async def update_profile(profile_id, name, occupations, looking, tg_username, ph
                  tg_username, portfolio_url, photo_url, photo_file_id, profile_id)
             )
             await conn.commit()
+    await refresh_profile_rating(profile_id)
 
 
 async def update_photo_file_id(profile_id, file_id):
@@ -167,20 +176,77 @@ async def update_profile_photo(profile_id, photo_url, photo_file_id=None):
             await conn.commit()
 
 
-async def set_profile_rating(profile_id, rating):
-    """Внутренний рейтинг 0..100.
+# ============================================
+# РЕЙТИНГ: один столбец rating + замок rating_manual
+# ============================================
 
-    Меняется только это поле: id, status, is_going_to_event не трогаются,
-    поэтому анкета не уезжает из списков и не уходит на модерацию.
-    """
+async def refresh_profile_rating(profile_id):
+    """Пересчитать авторейтинг одной анкеты. Закреплённые вручную не трогаем."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor(aiomysql.DictCursor) as cur:
+            await cur.execute("SELECT * FROM profiles WHERE id = %s", (profile_id,))
+            p = await cur.fetchone()
+            if not p or p.get('rating_manual'):
+                return None
+            score = compute_rating(p)
+            if int(p.get('rating') or 0) != score:
+                await cur.execute("UPDATE profiles SET rating = %s WHERE id = %s", (score, profile_id))
+                await conn.commit()
+            return score
+
+
+async def refresh_user_ratings(tg_id):
+    """Пересчитать все анкеты пользователя (после смены отметки «иду»)."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT id FROM profiles WHERE tg_id = %s", (tg_id,))
+            rows = await cur.fetchall() or []
+    for r in rows:
+        await refresh_profile_rating(int(r[0]))
+
+
+async def refresh_all_ratings():
+    """Пересчитать все незакреплённые анкеты. Возвращает, сколько изменилось."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor(aiomysql.DictCursor) as cur:
+            await cur.execute("SELECT * FROM profiles WHERE rating_manual = FALSE")
+            rows = await cur.fetchall() or []
+            changed = 0
+            for p in rows:
+                score = compute_rating(p)
+                if int(p.get('rating') or 0) != score:
+                    await cur.execute("UPDATE profiles SET rating = %s WHERE id = %s", (score, p['id']))
+                    changed += 1
+            await conn.commit()
+    return changed
+
+
+async def set_profile_rating(profile_id, rating):
+    """Ручной рейтинг 0..100 + закрепление: автоматика его больше не пересчитывает."""
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                "UPDATE profiles SET rating = %s WHERE id = %s",
+                "UPDATE profiles SET rating = %s, rating_manual = TRUE WHERE id = %s",
                 (int(rating), profile_id)
             )
             await conn.commit()
+
+
+async def release_profile_rating(profile_id):
+    """Снять закрепление и вернуть анкету под автоматический расчёт."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "UPDATE profiles SET rating_manual = FALSE WHERE id = %s",
+                (profile_id,)
+            )
+            await conn.commit()
+    return await refresh_profile_rating(profile_id)
 
 
 async def set_event_going(tg_id, going):
@@ -192,6 +258,7 @@ async def set_event_going(tg_id, going):
                 (going, tg_id)
             )
             await conn.commit()
+    await refresh_user_ratings(tg_id)
 
 
 async def reset_event_list():
@@ -201,6 +268,7 @@ async def reset_event_list():
             await cur.execute("UPDATE profiles SET is_going_to_event = FALSE WHERE is_going_to_event = TRUE")
             count = cur.rowcount
             await conn.commit()
+    await refresh_all_ratings()
     return count
 
 
@@ -240,7 +308,10 @@ async def get_all_profiles():
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor(aiomysql.DictCursor) as cur:
-            await cur.execute("SELECT id, name, tg_username, status, rating FROM profiles ORDER BY id DESC")
+            await cur.execute(
+                "SELECT id, name, tg_username, status, rating, rating_manual "
+                "FROM profiles ORDER BY id DESC"
+            )
             result = await cur.fetchall()
     return result
 
@@ -362,6 +433,7 @@ async def update_profile_status(profile_id, status, comment=None):
                     (status, comment, profile_id)
                 )
             await conn.commit()
+    await refresh_profile_rating(profile_id)
 
 
 async def get_profile_by_id(profile_id):
