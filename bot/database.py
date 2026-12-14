@@ -460,6 +460,20 @@ async def get_approved_user_tg_ids():
     return [r[0] for r in rows]
 
 
+async def get_user_tg_ids_without_profile():
+    """Дали согласие, но анкету не создавали вообще (ни опубликованную, ни на модерации)."""
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT c.tg_id FROM user_consents c "
+                "LEFT JOIN profiles p ON p.tg_id = c.tg_id "
+                "WHERE c.consented = TRUE AND p.id IS NULL"
+            )
+            rows = await cur.fetchall()
+    return [r[0] for r in rows]
+
+
 async def user_has_consented(tg_id):
     pool = await _get_pool()
     async with pool.acquire() as conn:
