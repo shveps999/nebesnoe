@@ -54,6 +54,7 @@ async def init_db():
                         photo_url TEXT,
                         photo_file_id TEXT,
                         is_going_to_event BOOLEAN DEFAULT FALSE,
+                        rating INT NOT NULL DEFAULT 0,
                         status VARCHAR(50) DEFAULT 'pending',
                         admin_comment TEXT,
                         published_at TIMESTAMP NULL DEFAULT NULL,
@@ -66,6 +67,11 @@ async def init_db():
             # Миграция: дата публикации анкеты (для экспорта участников)
             try:
                 await cur.execute("ALTER TABLE profiles ADD COLUMN published_at TIMESTAMP NULL DEFAULT NULL")
+            except Exception:
+                pass
+            # Миграция: внутренний рейтинг анкеты 0..100 (ранжирование списков)
+            try:
+                await cur.execute("ALTER TABLE profiles ADD COLUMN rating INT NOT NULL DEFAULT 0")
             except Exception:
                 pass
             # Уже опубликованным анкетам проставляем дату по последнему обновлению
@@ -161,6 +167,22 @@ async def update_profile_photo(profile_id, photo_url, photo_file_id=None):
             await conn.commit()
 
 
+async def set_profile_rating(profile_id, rating):
+    """Внутренний рейтинг 0..100.
+
+    Меняется только это поле: id, status, is_going_to_event не трогаются,
+    поэтому анкета не уезжает из списков и не уходит на модерацию.
+    """
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "UPDATE profiles SET rating = %s WHERE id = %s",
+                (int(rating), profile_id)
+            )
+            await conn.commit()
+
+
 async def set_event_going(tg_id, going):
     pool = await _get_pool()
     async with pool.acquire() as conn:
@@ -187,7 +209,8 @@ async def get_event_guests():
     async with pool.acquire() as conn:
         async with conn.cursor(aiomysql.DictCursor) as cur:
             await cur.execute(
-                "SELECT * FROM profiles WHERE status = 'approved' AND is_going_to_event = TRUE ORDER BY id DESC"
+                "SELECT * FROM profiles WHERE status = 'approved' AND is_going_to_event = TRUE "
+                "ORDER BY rating ASC, id DESC"
             )
             result = await cur.fetchall()
     return result
@@ -197,7 +220,9 @@ async def get_approved_profiles():
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor(aiomysql.DictCursor) as cur:
-            await cur.execute("SELECT * FROM profiles WHERE status = 'approved' ORDER BY id DESC")
+            await cur.execute(
+                "SELECT * FROM profiles WHERE status = 'approved' ORDER BY rating DESC, id DESC"
+            )
             result = await cur.fetchall()
     return result
 
@@ -215,7 +240,7 @@ async def get_all_profiles():
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.cursor(aiomysql.DictCursor) as cur:
-            await cur.execute("SELECT id, name, tg_username, status FROM profiles ORDER BY id DESC")
+            await cur.execute("SELECT id, name, tg_username, status, rating FROM profiles ORDER BY id DESC")
             result = await cur.fetchall()
     return result
 
