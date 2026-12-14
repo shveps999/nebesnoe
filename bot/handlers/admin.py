@@ -18,7 +18,7 @@ from bot.keyboards import (
 from bot.database import (
     get_pending_profiles, get_approved_profiles, update_profile_status, get_profile_by_id,
     get_all_approved_with_photos, delete_all_approved_profiles,
-    get_all_user_tg_ids, get_approved_user_tg_ids,
+    get_all_user_tg_ids, get_approved_user_tg_ids, get_user_tg_ids_without_profile,
     reset_event_list, get_all_profiles_full, get_all_consented
 )
 from bot.s3_storage import delete_multiple_photos_from_s3
@@ -1009,13 +1009,14 @@ async def broadcast_preview(message: types.Message, state: FSMContext):
     await state.update_data(broadcast_text=text, bcat_sel=[])
     count_all = len(await get_all_user_tg_ids())
     count_approved = len(await get_approved_user_tg_ids())
+    count_without = len(await get_user_tg_ids_without_profile())
     preview = (
         f"📢 **Предпросмотр рассылки**\n\n"
         f"📝 **Текст:**\n{escape_markdown(text)}\n\n"
         f"Кому отправляем?"
     )
     await message.answer(preview, parse_mode="Markdown",
-                         reply_markup=get_broadcast_audience_keyboard(count_all, count_approved))
+                         reply_markup=get_broadcast_audience_keyboard(count_all, count_approved, count_without))
     await state.set_state(BroadcastForm.audience)
 
 
@@ -1040,6 +1041,12 @@ async def broadcast_send_all(callback: types.CallbackQuery, state: FSMContext, b
 async def broadcast_send_approved(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     ids = await get_approved_user_tg_ids()
     await _send_broadcast(callback, state, bot, ids, "с одобренной анкетой")
+
+
+@router.callback_query(F.data == "broadcast_no_profile", BroadcastForm.audience)
+async def broadcast_send_no_profile(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
+    ids = await get_user_tg_ids_without_profile()
+    await _send_broadcast(callback, state, bot, ids, "без анкеты")
 
 
 @router.callback_query(F.data == "broadcast_cats", BroadcastForm.audience)
